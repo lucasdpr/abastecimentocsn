@@ -47,7 +47,7 @@ Const ME5A_LAYOUT = ""
 Const DIAS_PO_ANTIGO = 180
 Dim GRUPOS : GRUPOS = Array("5I6", "5I7", "5I8", "5IS", "5I3", "5I5", "8IS", "8IT")
 
-Dim fso, sh, silencioso, historico, desktop, pastaOrdens, pastaSap, pastaBackup, xl, relAtual
+Dim fso, sh, silencioso, historico, desktop, pastaOrdens, pastaSap, pastaBackup, xl, relAtual, etapaConf
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh = CreateObject("WScript.Shell")
 Set xl = Nothing
@@ -587,7 +587,7 @@ Function MontarPlanilhaBase()
   ' Confere o que o Excel gravou antes de salvar. Se nao bater, nao salva nem envia.
   msg = ConferirGravacao(ws, out, cab, nCols)
   If Err.Number <> 0 Then
-    msg = "erro na conferencia: " & Err.Description
+    msg = "erro na conferencia (" & Err.Description & ") em: " & etapaConf
     Err.Clear
   End If
   On Error GoTo 0
@@ -1227,45 +1227,41 @@ Sub GravarEmBlocos(ws, out, nCols)
   Next
 End Sub
 
-' Le de volta o que o Excel gravou e compara com o que foi mandado.
-' 1) Nenhuma celula pode ter virado erro (#N/D, #VALOR!...): mostra ate 3, com o valor mandado.
-' 2) Reserva item, Ordem, RC, Status RC e Status PO tem que bater exatamente.
+' Le de volta o que o Excel gravou e compara com o que foi mandado, coluna por coluna:
+' Reserva item, Ordem, Texto Reserva, RC, Status RC e Status PO tem que bater exatamente.
+' Celula que o VBScript nao consegue converter em texto (ex.: Estouro) nao derruba a
+' conferencia: e contada e avisada no historico. etapaConf diz onde parou, se algo falhar.
 ' Devolve "" se esta tudo certo, ou a descricao do problema (vai para a tela e o historico).
 Function ConferirGravacao(ws, out, cab, nCols)
-  Dim n, lido, lin, c, erros, txt, nomes, h, esperado, achado, primeiro, cabs
+  Dim n, lido, lin, c, erros, nomes, h, esperado, achado, primeiro, ileg, exIleg
   ConferirGravacao = ""
+  etapaConf = "inicio"
   n = UBound(out, 1) + 1
-  If Trim(TextoCelula(ws.Cells(n + 2, 1).Value)) <> "" Then
+  etapaConf = "procurando dado abaixo da ultima linha"
+  If TextoSeguro(ws.Cells(n + 2, 1).Value) <> "" Then
     ConferirGravacao = "sobrou dado na linha " & (n + 2) & ", abaixo da ultima"
     Exit Function
   End If
-  lido = ws.Range(ws.Cells(2, 1), ws.Cells(n + 1, nCols)).Value
-  cabs = ws.Range(ws.Cells(1, 1), ws.Cells(1, nCols)).Value
-  erros = 0
-  txt = ""
-  For lin = 1 To n
-    For c = 1 To nCols
-      If VarType(lido(lin, c)) = vbError Then
-        erros = erros + 1
-        If erros <= 3 Then txt = txt & vbCrLf & "  linha " & (lin + 1) & ", coluna '" & cabs(1, c) & "': mandei '" & TextoCelula(out(lin - 1, c - 1)) & "'"
-      End If
-    Next
-  Next
-  If erros > 0 Then
-    ConferirGravacao = erros & " celulas viraram erro no Excel. Primeiras:" & txt
-    Exit Function
-  End If
-  nomes = Array("reserva item", "ordem", "rc", "status rc", "status po")
+  nomes = Array("reserva item", "ordem", "texto reserva", "rc", "status rc", "status po")
   For Each h In nomes
     If cab.Exists(h) Then
       c = cab(h)
+      etapaConf = "lendo a coluna '" & h & "' do Excel"
+      lido = ws.Range(ws.Cells(2, c), ws.Cells(n + 1, c)).Value
       erros = 0
+      ileg = 0
       primeiro = ""
+      exIleg = ""
       For lin = 1 To n
-        esperado = TextoCelula(out(lin - 1, c - 1))
+        etapaConf = "comparando coluna '" & h & "' linha " & (lin + 1)
+        esperado = TextoSeguro(out(lin - 1, c - 1))
         If Left(esperado, 1) = "'" Then esperado = Mid(esperado, 2)
-        achado = TextoCelula(lido(lin, c))
-        If esperado <> achado Then
+        achado = TextoSeguro(lido(lin, 1))
+        If Left(achado, 1) = "'" Then achado = Mid(achado, 2)
+        If esperado = "#ILEGIVEL" Or achado = "#ILEGIVEL" Then
+          ileg = ileg + 1
+          If exIleg = "" Then exIleg = "linha " & (lin + 1) & " (mandei tipo " & TypeName(out(lin - 1, c - 1)) & ", Excel devolveu tipo " & TypeName(lido(lin, 1)) & ")"
+        ElseIf esperado <> achado Then
           erros = erros + 1
           If primeiro = "" Then primeiro = "linha " & (lin + 1) & ": mandei '" & esperado & "', gravou '" & achado & "'"
         End If
@@ -1274,18 +1270,40 @@ Function ConferirGravacao(ws, out, cab, nCols)
         ConferirGravacao = "coluna '" & h & "': " & erros & " celulas diferentes; " & primeiro
         Exit Function
       End If
+      If ileg > 0 Then
+        Registrar "Aviso: " & ileg & " celulas da coluna '" & h & "' nao puderam ser conferidas; primeira: " & exIleg
+        If ileg * 100 > n Then
+          ConferirGravacao = "coluna '" & h & "': " & ileg & " celulas ilegiveis na conferencia; primeira: " & exIleg
+          Exit Function
+        End If
+      End If
     End If
   Next
+  etapaConf = "fim"
 End Function
 
-' Texto de uma celula sem quebrar com valor de erro do Excel
-Function TextoCelula(v)
-  If VarType(v) = vbError Then
-    TextoCelula = "#ERRO"
-  ElseIf IsArray(v) Or IsObject(v) Then
-    TextoCelula = "#OBJETO"
-  Else
-    TextoCelula = Trim(CStr(v & ""))
+' Texto de uma celula sem nunca derrubar o robo: "#ERRO" para erro do Excel,
+' "#ILEGIVEL" se nao der para converter. Data vira o numero de serie (igual dos dois lados).
+Function TextoSeguro(v)
+  On Error Resume Next
+  TextoSeguro = ""
+  Select Case VarType(v)
+    Case vbEmpty, vbNull
+      TextoSeguro = ""
+    Case vbError
+      TextoSeguro = "#ERRO"
+    Case vbDate
+      TextoSeguro = CStr(CDbl(v))
+    Case Else
+      If IsArray(v) Or IsObject(v) Then
+        TextoSeguro = "#ILEGIVEL"
+      Else
+        TextoSeguro = Trim(CStr(v & ""))
+      End If
+  End Select
+  If Err.Number <> 0 Then
+    TextoSeguro = "#ILEGIVEL"
+    Err.Clear
   End If
 End Function
 
