@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Package,
   PackageCheck,
   Settings,
   Truck,
@@ -56,6 +57,7 @@ export function Navegacao({
       titulo: 'Operação',
       itens: [
         { href: '/ordens', rotulo: 'Ordens', icone: ClipboardList },
+        { href: '/materiais', rotulo: 'Materiais', icone: Package },
         { href: '/alertas', rotulo: 'Cobranças', icone: Bell, perfis: GESTAO, selo: alertas },
         { href: '/fup', rotulo: 'Follow-up', icone: Truck, perfis: GESTAO },
         { href: '/ativacao', rotulo: 'Ativação', icone: PackageCheck, perfis: GESTAO },

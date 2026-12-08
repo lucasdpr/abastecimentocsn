@@ -358,3 +358,52 @@ group by i.ordem;
 create materialized view if not exists ordens_resumo as select * from ordens;
 -- O índice único permite "refresh materialized view concurrently" (sem bloquear leituras).
 create unique index if not exists ordens_resumo_ordem_idx on ordens_resumo (ordem);
+
+-- Catálogo único de materiais (oficina, inventário e quartinho). Mantido igual a SCHEMA_MATERIAIS em lib/materiais.ts.
+create table if not exists materiais (
+  id serial primary key,
+  codigo_sap text,
+  nome text,
+  unidade text,
+  onde_usa text,
+  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho')),
+  status text not null default 'pendente' check (status in ('pendente', 'respondido', 'confirmado')),
+  nao_sei boolean not null default false,
+  quantidade_contada numeric,
+  estoque_minimo numeric,
+  estoque_maximo numeric,
+  observacao text,
+  lote text,
+  numero_no_lote int,
+  origem_id text unique,
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
+create index if not exists materiais_codigo_idx on materiais (codigo_sap);
+create index if not exists materiais_status_idx on materiais (status);
+create table if not exists material_fotos (
+  id serial primary key,
+  material_id int not null references materiais (id) on delete cascade,
+  tipo text not null default 'image/jpeg',
+  dados bytea not null,
+  principal boolean not null default true,
+  origem_caminho text unique,
+  criado_em timestamptz not null default now()
+);
+create index if not exists material_fotos_material_idx on material_fotos (material_id);
+create table if not exists material_identificacoes (
+  id serial primary key,
+  material_id int not null references materiais (id) on delete cascade,
+  nome text,
+  codigo_sap text,
+  onde_usa text,
+  quantidade numeric,
+  unidade text,
+  observacao text,
+  nao_sei boolean not null default false,
+  por text not null,
+  em timestamptz not null default now(),
+  escolhida boolean not null default false,
+  origem_id text unique
+);
+create index if not exists material_identificacoes_material_idx on material_identificacoes (material_id);
