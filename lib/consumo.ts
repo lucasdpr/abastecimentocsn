@@ -179,3 +179,27 @@ export async function removerProduto(id: number) {
   await garantirMateriais()
   await query(`update materiais set ativo = false, atualizado_em = now() where id = $1 and area = 'quartinho'`, [id])
 }
+
+export type ItemCompra = {
+  id: number
+  nome: string | null
+  codigo_barras: string | null
+  codigo_sap: string | null
+  unidade: string | null
+  saldo: string
+  estoque_minimo: string
+  estoque_maximo: string | null
+  comprar: string
+}
+
+/** Produtos no mínimo ou abaixo. Sugestão: completar até o máximo (ou, sem máximo, até o dobro do mínimo). */
+export async function listaCompras() {
+  await garantirMateriais()
+  return query<ItemCompra>(
+    `select id, nome, codigo_barras, codigo_sap, unidade, saldo, estoque_minimo, estoque_maximo,
+            greatest(coalesce(estoque_maximo, estoque_minimo * 2) - saldo, 1) as comprar
+       from materiais
+      where area = 'quartinho' and ativo and estoque_minimo is not null and saldo <= estoque_minimo
+      order by nome nulls last, id`,
+  )
+}

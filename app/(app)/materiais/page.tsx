@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { ImageOff } from 'lucide-react'
+import { ImageOff, Plus } from 'lucide-react'
 import { Busca, Cabecalho, Filtros, Paginacao, Selo, Vazio } from '@/components/ui'
 import { BaixarFotos } from '@/components/baixar-fotos'
 import { exigirUsuario, pode } from '@/lib/auth'
@@ -29,7 +29,14 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
       <Cabecalho
         titulo="Materiais"
         descricao="Catálogo único: o material identificado uma vez fica reconhecido (pelo código SAP) e não precisa ser identificado de novo."
-        acoes={admin && semFoto > 0 ? <BaixarFotos pendentes={semFoto} /> : undefined}
+        acoes={
+          <>
+            {admin && semFoto > 0 && <BaixarFotos pendentes={semFoto} />}
+            <Link href="/materiais/novo" className="btn btn-primary">
+              <Plus className="size-4" aria-hidden /> Novo material
+            </Link>
+          </>
+        }
       />
       <div className="mb-4 space-y-3">
         <Busca placeholder="Nome, código SAP ou onde usa…" valor={sp.busca} ocultos={{ status: sp.status, area: sp.area }} />

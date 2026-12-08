@@ -1,7 +1,8 @@
 'use client'
 
+import Link from 'next/link'
 import { useActionState, useEffect, useRef, useState, useTransition } from 'react'
-import { Box, ImageOff, Plus, RotateCcw, ScanBarcode, X } from 'lucide-react'
+import { Box, Camera, ImageOff, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, X } from 'lucide-react'
 import { biparProduto, desfazerBipe, salvarProdutoConsumo } from '@/app/(app)/consumo/acoes'
 import type { ResultadoBipe } from '@/lib/consumo'
 import { cn } from '@/lib/utils'
@@ -62,6 +63,9 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
   const [verHistorico, setVerHistorico] = useState(false)
   const [ocupado, iniciar] = useTransition()
   const entrada = useRef<HTMLInputElement>(null)
+  const [camera, setCamera] = useState(false)
+  const [temCamera, setTemCamera] = useState(false)
+  useEffect(() => setTemCamera('BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia), [])
 
   // O leitor "digita" no campo que estiver com foco: mantém o foco no campo de bipe.
   useEffect(() => {
@@ -160,15 +164,35 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
         </div>
       </div>
 
-      {podeEditar && (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn" onClick={() => setEditando({ unidade: 'un', saldo: 0 })}>
-            <Plus className="size-4" aria-hidden /> Novo produto
+      <div className="flex flex-wrap gap-2">
+        {temCamera && (
+          <button type="button" className="btn" onClick={() => setCamera(true)}>
+            <Camera className="size-4" aria-hidden /> Bipar pela câmera
           </button>
-          <button type="button" className={cn('btn', repor && 'border-good')} onClick={() => setRepor((r) => !r)}>
-            <Box className="size-4" aria-hidden /> {repor ? 'Parar de repor' : 'Repor estoque'}
-          </button>
-        </div>
+        )}
+        {podeEditar && (
+          <>
+            <button type="button" className="btn" onClick={() => setEditando({ unidade: 'un', saldo: 0 })}>
+              <Plus className="size-4" aria-hidden /> Novo produto
+            </button>
+            <button type="button" className={cn('btn', repor && 'border-good')} onClick={() => setRepor((r) => !r)}>
+              <Box className="size-4" aria-hidden /> {repor ? 'Parar de repor' : 'Repor estoque'}
+            </button>
+          </>
+        )}
+        <Link href="/consumo/compras" className="btn">
+          <ShoppingCart className="size-4" aria-hidden /> Lista de compras
+        </Link>
+      </div>
+
+      {camera && (
+        <LeitorCamera
+          aoLer={(codigo) => {
+            setCamera(false)
+            bipar(codigo)
+          }}
+          fechar={() => setCamera(false)}
+        />
       )}
 
       {editando && <FormProduto key={editando.id ?? `novo-${editando.codigo_barras ?? ''}`} produto={editando} fechar={() => setEditando(null)} />}
@@ -176,7 +200,11 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line px-4 py-3.5 md:px-5">
           <h2 className="text-[15px] font-semibold text-ink">Produtos ({produtos.length})</h2>
-          {acabando > 0 && <span className="text-xs font-semibold text-crit-ink">{acabando} para comprar</span>}
+          {acabando > 0 && (
+            <Link href="/consumo/compras" className="text-xs font-semibold text-crit-ink underline">
+              {acabando} para comprar
+            </Link>
+          )}
         </div>
         {produtos.length ? (
           <ul className="divide-y divide-line">
@@ -349,5 +377,81 @@ function FormProduto({ produto, fechar }: { produto: Partial<Produto>; fechar: (
         </button>
       </div>
     </form>
+  )
+}
+
+export function BotaoImprimir() {
+  return (
+    <button type="button" className="btn print:hidden" onClick={() => window.print()}>
+      <Printer className="size-4" aria-hidden /> Imprimir
+    </button>
+  )
+}
+
+type Detector = { detect: (fonte: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> }
+type ClasseDetector = { new (opcoes?: { formats: string[] }): Detector; getSupportedFormats?: () => Promise<string[]> }
+
+/** Lê código de barras pela câmera traseira (BarcodeDetector do navegador: Chrome/Android; o iPhone ainda não tem). */
+function LeitorCamera({ aoLer, fechar }: { aoLer: (codigo: string) => void; fechar: () => void }) {
+  const video = useRef<HTMLVideoElement>(null)
+  const [erro, setErro] = useState<string | null>(null)
+  const ler = useRef(aoLer)
+  useEffect(() => {
+    ler.current = aoLer
+  })
+
+  useEffect(() => {
+    let fluxo: MediaStream | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let ativo = true
+    ;(async () => {
+      try {
+        const Classe = (window as unknown as { BarcodeDetector: ClasseDetector }).BarcodeDetector
+        const desejados = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code']
+        const suportados = (await Classe.getSupportedFormats?.()) ?? desejados
+        const detector = new Classe({ formats: desejados.filter((f) => suportados.includes(f)) })
+        fluxo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+        if (!ativo || !video.current) return
+        video.current.srcObject = fluxo
+        await video.current.play()
+        const procurar = async () => {
+          if (!ativo || !video.current) return
+          try {
+            const [achado] = await detector.detect(video.current)
+            if (achado?.rawValue) {
+              ativo = false
+              ler.current(achado.rawValue.trim())
+              return
+            }
+          } catch {
+            /* quadro ainda não pronto */
+          }
+          timer = setTimeout(procurar, 250)
+        }
+        procurar()
+      } catch (e) {
+        setErro(e instanceof Error && e.name === 'NotAllowedError' ? 'Sem permissão para usar a câmera.' : 'Não consegui abrir a câmera.')
+      }
+    })()
+    return () => {
+      ativo = false
+      clearTimeout(timer)
+      fluxo?.getTracks().forEach((t) => t.stop())
+    }
+  }, [])
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-label="Bipar pela câmera">
+      <div className="w-full max-w-md space-y-3">
+        <div className="relative overflow-hidden rounded-2xl bg-black">
+          <video ref={video} className="aspect-[3/4] w-full object-cover" muted playsInline />
+          <div className="pointer-events-none absolute inset-x-8 top-1/2 h-0.5 -translate-y-1/2 bg-crit/80" />
+        </div>
+        <p className="text-center text-sm text-white">{erro ?? 'Aponte para o código de barras do produto.'}</p>
+        <button type="button" className="btn w-full" onClick={fechar}>
+          <X className="size-4" aria-hidden /> Fechar
+        </button>
+      </div>
+    </div>
   )
 }
