@@ -2,7 +2,8 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft } from 'lucide-react'
 import { Cabecalho, Painel, Selo } from '@/components/ui'
-import { exigirUsuario } from '@/lib/auth'
+import { BotaoEscolher, FormFoto, FormMaterial, FormResposta } from '@/components/identificacao'
+import { exigirUsuario, pode } from '@/lib/auth'
 import { dataHora, numero } from '@/lib/formato'
 import { AREAS_MATERIAL, detalheMaterial, STATUS_MATERIAL, type StatusMaterial } from '@/lib/materiais'
 
@@ -20,7 +21,8 @@ function Campo({ rotulo, valor }: { rotulo: string; valor: React.ReactNode }) {
 }
 
 export default async function PaginaMaterial({ params }: { params: Promise<{ id: string }> }) {
-  await exigirUsuario()
+  const usuario = await exigirUsuario()
+  const editor = pode.editar(usuario)
   const { id } = await params
   const idNumero = Number(id)
   if (!Number.isInteger(idNumero) || idNumero <= 0) notFound()
@@ -52,6 +54,9 @@ export default async function PaginaMaterial({ params }: { params: Promise<{ id:
           ) : (
             <p className="text-sm text-muted">Sem foto.</p>
           )}
+          <div className="mt-4">
+            <FormFoto materialId={m.id} />
+          </div>
         </Painel>
 
         <div className="space-y-4">
@@ -91,6 +96,7 @@ export default async function PaginaMaterial({ params }: { params: Promise<{ id:
                       <span className="font-medium text-ink">{r.nao_sei ? 'Não sei' : r.nome || '—'}</span>
                       {r.codigo_sap && <span className="codigo text-xs text-muted">SAP {r.codigo_sap}</span>}
                       {r.escolhida && <Selo tom="bom">Escolhida</Selo>}
+                      {editor && !r.escolhida && !r.nao_sei && (r.nome || r.codigo_sap) && <BotaoEscolher materialId={m.id} respostaId={r.id} />}
                     </div>
                     <p className="text-xs text-muted">
                       {r.por} · {dataHora(r.em)}
@@ -105,6 +111,28 @@ export default async function PaginaMaterial({ params }: { params: Promise<{ id:
               <p className="px-4 py-3 text-sm text-muted md:px-5">Ninguém respondeu ainda.</p>
             )}
           </Painel>
+
+          {m.status === 'confirmado' ? (
+            <details className="card p-4 md:p-5">
+              <summary className="cursor-pointer text-sm font-medium text-ink">Algo errado? Mandar outra resposta</summary>
+              <div className="mt-4">
+                <FormResposta materialId={m.id} />
+              </div>
+            </details>
+          ) : (
+            <Painel titulo="O que é isto?" descricao={'Se você conhece o material, diga o nome, o código SAP e onde usa. Se não souber, marque "não sei".'}>
+              <FormResposta materialId={m.id} />
+            </Painel>
+          )}
+
+          {editor && (
+            <details className="card p-4 md:p-5">
+              <summary className="cursor-pointer text-sm font-medium text-ink">Editar material</summary>
+              <div className="mt-4">
+                <FormMaterial key={m.status} material={m} areas={AREAS_MATERIAL} podeConfirmar />
+              </div>
+            </details>
+          )}
         </div>
       </div>
     </>
