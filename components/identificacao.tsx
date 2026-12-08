@@ -59,23 +59,31 @@ function Mensagem({ estado, ok }: { estado: Estado; ok: string }) {
   return null
 }
 
-export function FormResposta({ materialId }: { materialId: number }) {
+/** fila = modo da fila rápida: botões "Salvar e próximo" e "Não sei", e avisa quem chamou quando salvou. */
+export function FormResposta({ materialId, fila = false, aoResponder }: { materialId: number; fila?: boolean; aoResponder?: () => void }) {
   const [estado, acao, enviando] = useActionState(responder, null)
   const [naoSei, setNaoSei] = useState(false)
   const form = useRef<HTMLFormElement>(null)
+  const avisar = useRef(aoResponder)
+  useEffect(() => {
+    avisar.current = aoResponder
+  })
   useEffect(() => {
     if (estado?.ok) {
       form.current?.reset()
       setNaoSei(false)
+      avisar.current?.()
     }
   }, [estado])
 
   return (
     <form ref={form} action={acao} className="space-y-3">
       <input type="hidden" name="id" value={materialId} />
-      <label className="flex items-center gap-2 text-sm text-ink">
-        <input type="checkbox" name="nao_sei" checked={naoSei} onChange={(e) => setNaoSei(e.target.checked)} /> Não sei o que é
-      </label>
+      {!fila && (
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <input type="checkbox" name="nao_sei" checked={naoSei} onChange={(e) => setNaoSei(e.target.checked)} /> Não sei o que é
+        </label>
+      )}
       <fieldset disabled={naoSei} className="grid gap-3 disabled:opacity-50 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <label className="label" htmlFor="r-nome">
@@ -116,9 +124,14 @@ export function FormResposta({ materialId }: { materialId: number }) {
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn btn-primary" disabled={enviando}>
-          {enviando ? 'Enviando…' : 'Enviar resposta'}
+          {enviando ? 'Enviando…' : fila ? 'Salvar e próximo' : 'Enviar resposta'}
         </button>
-        <Mensagem estado={estado} ok="Resposta registrada. Obrigado!" />
+        {fila && (
+          <button className="btn" name="nao_sei" value="on" disabled={enviando} formNoValidate>
+            Não sei
+          </button>
+        )}
+        <Mensagem estado={estado} ok={fila ? 'Salvo.' : 'Resposta registrada. Obrigado!'} />
       </div>
     </form>
   )
@@ -280,4 +293,10 @@ export function FormFoto({ materialId }: { materialId: number }) {
       <Mensagem estado={estado} ok="Foto adicionada." />
     </form>
   )
+}
+
+/** Fila rápida. Ao salvar, a action revalida a página e o servidor já devolve o próximo material
+ * (o que a pessoa respondeu sai da fila dela); a key remonta o formulário limpo. */
+export function RespostaDaFila({ materialId }: { materialId: number }) {
+  return <FormResposta key={materialId} materialId={materialId} fila />
 }
