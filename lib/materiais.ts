@@ -25,6 +25,10 @@ create table if not exists materiais (
   numero_no_lote int,
   -- Caminho da foto no sistema de origem (Inventário GMLC 360), até o app baixar a foto.
   foto_origem text,
+  -- Consumo (quartinho): código de barras que o leitor bipa e saldo contado no app. Inativo some da lista.
+  codigo_barras text unique,
+  saldo numeric not null default 0,
+  ativo boolean not null default true,
   origem_id text unique,
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
@@ -57,6 +61,17 @@ create table if not exists material_identificacoes (
   origem_id text unique
 );
 create index if not exists material_identificacoes_material_idx on material_identificacoes (material_id);
+create table if not exists material_movimentos (
+  id serial primary key,
+  material_id int not null references materiais (id) on delete cascade,
+  delta numeric not null,
+  saldo numeric not null,
+  tipo text not null check (tipo in ('baixa', 'reposicao', 'ajuste')),
+  por text not null,
+  em timestamptz not null default now(),
+  desfeito boolean not null default false
+);
+create index if not exists material_movimentos_material_idx on material_movimentos (material_id, em desc);
 `
 
 let pronto: Promise<void> | null = null
@@ -65,8 +80,12 @@ export function garantirMateriais() {
   pronto ??= (async () => {
     const [{ existe }] = await query<{ existe: boolean }>("select to_regclass('public.material_identificacoes') is not null as existe")
     if (!existe) await query(SCHEMA_MATERIAIS)
-    // Bancos criados antes da coluna existir
-    await query('alter table materiais add column if not exists foto_origem text')
+    // Bancos criados antes destas colunas/tabelas existirem
+    await query(`alter table materiais add column if not exists foto_origem text;
+      alter table materiais add column if not exists codigo_barras text unique;
+      alter table materiais add column if not exists saldo numeric not null default 0;
+      alter table materiais add column if not exists ativo boolean not null default true;
+      ${SCHEMA_MATERIAIS.slice(SCHEMA_MATERIAIS.indexOf('create table if not exists material_movimentos'))}`)
   })().catch((erro) => {
     pronto = null
     throw erro
