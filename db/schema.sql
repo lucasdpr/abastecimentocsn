@@ -375,6 +375,8 @@ create table if not exists materiais (
   observacao text,
   lote text,
   numero_no_lote int,
+  -- Caminho da foto no sistema de origem (Inventário GMLC 360), até o app baixar a foto.
+  foto_origem text,
   origem_id text unique,
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()

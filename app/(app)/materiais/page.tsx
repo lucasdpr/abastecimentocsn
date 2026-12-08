@@ -1,9 +1,10 @@
 import Link from 'next/link'
 import { ImageOff } from 'lucide-react'
 import { Busca, Cabecalho, Filtros, Paginacao, Selo, Vazio } from '@/components/ui'
-import { exigirUsuario } from '@/lib/auth'
+import { BaixarFotos } from '@/components/baixar-fotos'
+import { exigirUsuario, pode } from '@/lib/auth'
 import { numero } from '@/lib/formato'
-import { AREAS_MATERIAL, listarMateriais, STATUS_MATERIAL, type StatusMaterial } from '@/lib/materiais'
+import { AREAS_MATERIAL, fotosPendentes, listarMateriais, STATUS_MATERIAL, type StatusMaterial } from '@/lib/materiais'
 
 export const metadata = { title: 'Materiais' }
 
@@ -12,10 +13,14 @@ type Params = { busca?: string; status?: string; area?: string; pagina?: string 
 const TOM_STATUS: Record<StatusMaterial, 'critico' | 'alerta' | 'bom'> = { pendente: 'critico', respondido: 'alerta', confirmado: 'bom' }
 
 export default async function PaginaMateriais({ searchParams }: { searchParams: Promise<Params> }) {
-  await exigirUsuario()
+  const usuario = await exigirUsuario()
   const sp = await searchParams
   const pagina = Math.max(1, Number(sp.pagina) || 1)
-  const { linhas, total, porPagina, contagem } = await listarMateriais({ busca: sp.busca, status: sp.status, area: sp.area, pagina })
+  const admin = pode.administrar(usuario)
+  const [{ linhas, total, porPagina, contagem }, semFoto] = await Promise.all([
+    listarMateriais({ busca: sp.busca, status: sp.status, area: sp.area, pagina }),
+    admin ? fotosPendentes() : Promise.resolve(0),
+  ])
   const todos = Object.values(contagem).reduce((a, b) => a + (b ?? 0), 0)
   const parametros = { busca: sp.busca, status: sp.status, area: sp.area }
 
@@ -24,6 +29,7 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
       <Cabecalho
         titulo="Materiais"
         descricao="Catálogo único: o material identificado uma vez fica reconhecido (pelo código SAP) e não precisa ser identificado de novo."
+        acoes={admin && semFoto > 0 ? <BaixarFotos pendentes={semFoto} /> : undefined}
       />
       <div className="mb-4 space-y-3">
         <Busca placeholder="Nome, código SAP ou onde usa…" valor={sp.busca} ocultos={{ status: sp.status, area: sp.area }} />

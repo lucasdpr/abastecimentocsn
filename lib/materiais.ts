@@ -23,6 +23,8 @@ create table if not exists materiais (
   observacao text,
   lote text,
   numero_no_lote int,
+  -- Caminho da foto no sistema de origem (Inventário GMLC 360), até o app baixar a foto.
+  foto_origem text,
   origem_id text unique,
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
@@ -63,6 +65,8 @@ export function garantirMateriais() {
   pronto ??= (async () => {
     const [{ existe }] = await query<{ existe: boolean }>("select to_regclass('public.material_identificacoes') is not null as existe")
     if (!existe) await query(SCHEMA_MATERIAIS)
+    // Bancos criados antes da coluna existir
+    await query('alter table materiais add column if not exists foto_origem text')
   })().catch((erro) => {
     pronto = null
     throw erro
@@ -203,4 +207,44 @@ export async function detalheMaterial(id: number) {
 export async function fotoMaterial(id: number) {
   await garantirMateriais()
   return queryOne<{ tipo: string; dados: Buffer }>('select tipo, dados from material_fotos where id = $1', [id])
+}
+
+// Fotos do Inventário GMLC 360 ficam num bucket público do Supabase: o servidor do app baixa e guarda no Neon.
+const FOTOS_INVENTARIO = process.env.INVENTARIO_FOTOS_URL ?? 'https://wiujtvcmikrwnsxkpztv.supabase.co/storage/v1/object/public/inv-fotos/'
+const FALTA_FOTO = `from materiais m where m.foto_origem is not null
+  and not exists (select 1 from material_fotos f where f.origem_caminho = m.foto_origem)`
+
+export async function fotosPendentes() {
+  await garantirMateriais()
+  const r = await queryOne<{ n: number }>(`select count(*)::int as n ${FALTA_FOTO}`)
+  return r?.n ?? 0
+}
+
+/** Baixa um lote de fotos pendentes (cabe no tempo de uma requisição). Devolve quantas baixou, quantas faltam e os erros. */
+export async function baixarFotosPendentes(limite = 40) {
+  await garantirMateriais()
+  const lote = await query<{ id: number; foto_origem: string }>(`select m.id, m.foto_origem ${FALTA_FOTO} order by m.id limit ${limite}`)
+  const erros: string[] = []
+  let baixadas = 0
+  const fila = [...lote]
+  async function trabalhar() {
+    for (let m = fila.shift(); m; m = fila.shift()) {
+      try {
+        const r = await fetch(FOTOS_INVENTARIO + m.foto_origem.split('/').map(encodeURIComponent).join('/'), { cache: 'no-store' })
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        const tipo = r.headers.get('content-type') ?? 'image/jpeg'
+        if (!tipo.startsWith('image/')) throw new Error(`não é imagem (${tipo})`)
+        const dados = Buffer.from(await r.arrayBuffer())
+        await query(
+          `insert into material_fotos (material_id, tipo, dados, principal, origem_caminho) values ($1, $2, $3, true, $4) on conflict (origem_caminho) do nothing`,
+          [m.id, tipo, dados, m.foto_origem],
+        )
+        baixadas++
+      } catch (erro) {
+        erros.push(`material ${m.id}: ${erro instanceof Error ? erro.message : String(erro)}`)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 6 }, trabalhar))
+  return { baixadas, faltam: await fotosPendentes(), erros }
 }
