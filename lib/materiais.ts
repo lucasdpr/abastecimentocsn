@@ -1,0 +1,206 @@
+import 'server-only'
+import { query, queryOne } from '@/lib/db'
+
+/**
+ * Catálogo único de materiais (oficina, inventário e quartinho). A chave de reconhecimento é o código SAP:
+ * material que chega com código já cadastrado vem com foto, nome e onde usa; sem código (ou código novo)
+ * fica 'pendente' e passa pela fila de identificação, com várias respostas e uma escolhida pelo administrador.
+ * Este SQL é o mesmo do fim de db/schema.sql (mantenha os dois iguais).
+ */
+export const SCHEMA_MATERIAIS = `
+create table if not exists materiais (
+  id serial primary key,
+  codigo_sap text,
+  nome text,
+  unidade text,
+  onde_usa text,
+  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho')),
+  status text not null default 'pendente' check (status in ('pendente', 'respondido', 'confirmado')),
+  nao_sei boolean not null default false,
+  quantidade_contada numeric,
+  estoque_minimo numeric,
+  estoque_maximo numeric,
+  observacao text,
+  lote text,
+  numero_no_lote int,
+  origem_id text unique,
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
+create index if not exists materiais_codigo_idx on materiais (codigo_sap);
+create index if not exists materiais_status_idx on materiais (status);
+create table if not exists material_fotos (
+  id serial primary key,
+  material_id int not null references materiais (id) on delete cascade,
+  tipo text not null default 'image/jpeg',
+  dados bytea not null,
+  principal boolean not null default true,
+  origem_caminho text unique,
+  criado_em timestamptz not null default now()
+);
+create index if not exists material_fotos_material_idx on material_fotos (material_id);
+create table if not exists material_identificacoes (
+  id serial primary key,
+  material_id int not null references materiais (id) on delete cascade,
+  nome text,
+  codigo_sap text,
+  onde_usa text,
+  quantidade numeric,
+  unidade text,
+  observacao text,
+  nao_sei boolean not null default false,
+  por text not null,
+  em timestamptz not null default now(),
+  escolhida boolean not null default false,
+  origem_id text unique
+);
+create index if not exists material_identificacoes_material_idx on material_identificacoes (material_id);
+`
+
+let pronto: Promise<void> | null = null
+/** Cria as tabelas do catálogo na primeira vez (uma vez por processo). */
+export function garantirMateriais() {
+  pronto ??= (async () => {
+    const [{ existe }] = await query<{ existe: boolean }>("select to_regclass('public.material_identificacoes') is not null as existe")
+    if (!existe) await query(SCHEMA_MATERIAIS)
+  })().catch((erro) => {
+    pronto = null
+    throw erro
+  })
+  return pronto
+}
+
+/** Código SAP como o app guarda: sem espaços e, se for só número, sem zeros à esquerda. */
+export function normalizarCodigo(codigo: string | null | undefined) {
+  const c = (codigo ?? '').trim()
+  if (!c) return null
+  return /^\d+$/.test(c) ? c.replace(/^0+(?=\d)/, '') : c
+}
+
+export const STATUS_MATERIAL = {
+  pendente: 'Falta identificar',
+  respondido: 'Respondido, falta confirmar',
+  confirmado: 'Identificado',
+} as const
+export type StatusMaterial = keyof typeof STATUS_MATERIAL
+export const AREAS_MATERIAL = { oficina: 'Oficina', inventario: 'Inventário GMLC', quartinho: 'Quartinho' } as const
+export type AreaMaterial = keyof typeof AREAS_MATERIAL
+
+export type FiltroMateriais = { busca?: string; status?: string; area?: string; pagina?: number }
+export type LinhaMaterial = {
+  id: number
+  codigo_sap: string | null
+  nome: string | null
+  unidade: string | null
+  area: AreaMaterial
+  status: StatusMaterial
+  nao_sei: boolean
+  quantidade_contada: string | null
+  foto_id: number | null
+  n_respostas: number
+  divergente: boolean
+  codigo_repetido: boolean
+}
+
+const POR_PAGINA = 24
+
+export async function listarMateriais({ busca, status, area, pagina = 1 }: FiltroMateriais) {
+  await garantirMateriais()
+  const params: unknown[] = []
+  const where: string[] = []
+  if (status && status in STATUS_MATERIAL) {
+    params.push(status)
+    where.push(`m.status = $${params.length}`)
+  }
+  if (area && area in AREAS_MATERIAL) {
+    params.push(area)
+    where.push(`m.area = $${params.length}`)
+  }
+  const termo = busca?.trim()
+  if (termo) {
+    params.push(`%${termo}%`)
+    const i = params.length
+    where.push(`(m.nome ilike $${i} or m.codigo_sap ilike $${i} or m.onde_usa ilike $${i} or m.observacao ilike $${i})`)
+  }
+  const sqlWhere = where.length ? `where ${where.join(' and ')}` : ''
+  const [linhas, total, contagem] = await Promise.all([
+    query<LinhaMaterial>(
+      `select m.id, m.codigo_sap, m.nome, m.unidade, m.area, m.status, m.nao_sei, m.quantidade_contada,
+              (select f.id from material_fotos f where f.material_id = m.id order by f.principal desc, f.id limit 1) as foto_id,
+              (select count(*)::int from material_identificacoes i where i.material_id = m.id) as n_respostas,
+              (select count(distinct lower(i.codigo_sap)) > 1 from material_identificacoes i
+                where i.material_id = m.id and coalesce(i.codigo_sap, '') <> '') as divergente,
+              (m.codigo_sap is not null and exists (select 1 from materiais o where o.codigo_sap = m.codigo_sap and o.id <> m.id)) as codigo_repetido
+         from materiais m ${sqlWhere}
+        order by (m.status = 'confirmado'), m.numero_no_lote nulls last, m.id
+        limit ${POR_PAGINA} offset ${(Math.max(1, pagina) - 1) * POR_PAGINA}`,
+      params,
+    ),
+    queryOne<{ total: number }>(`select count(*)::int as total from materiais m ${sqlWhere}`, params),
+    query<{ status: StatusMaterial; n: number }>('select status, count(*)::int as n from materiais group by 1'),
+  ])
+  return {
+    linhas,
+    total: total?.total ?? 0,
+    porPagina: POR_PAGINA,
+    contagem: Object.fromEntries(contagem.map((c) => [c.status, c.n])) as Partial<Record<StatusMaterial, number>>,
+  }
+}
+
+export type DetalheMaterial = {
+  id: number
+  codigo_sap: string | null
+  nome: string | null
+  unidade: string | null
+  onde_usa: string | null
+  area: AreaMaterial
+  status: StatusMaterial
+  nao_sei: boolean
+  quantidade_contada: string | null
+  estoque_minimo: string | null
+  estoque_maximo: string | null
+  observacao: string | null
+  lote: string | null
+  numero_no_lote: number | null
+  criado_em: string
+}
+export type Identificacao = {
+  id: number
+  nome: string | null
+  codigo_sap: string | null
+  onde_usa: string | null
+  quantidade: string | null
+  unidade: string | null
+  observacao: string | null
+  nao_sei: boolean
+  por: string
+  em: string
+  escolhida: boolean
+}
+
+export async function detalheMaterial(id: number) {
+  await garantirMateriais()
+  const material = await queryOne<DetalheMaterial>(
+    `select id, codigo_sap, nome, unidade, onde_usa, area, status, nao_sei, quantidade_contada, estoque_minimo, estoque_maximo,
+            observacao, lote, numero_no_lote, criado_em from materiais where id = $1`,
+    [id],
+  )
+  if (!material) return null
+  const [fotos, identificacoes, mesmoCodigo] = await Promise.all([
+    query<{ id: number; principal: boolean }>('select id, principal from material_fotos where material_id = $1 order by principal desc, id', [id]),
+    query<Identificacao>(
+      `select id, nome, codigo_sap, onde_usa, quantidade, unidade, observacao, nao_sei, por, em, escolhida
+         from material_identificacoes where material_id = $1 order by em`,
+      [id],
+    ),
+    material.codigo_sap
+      ? query<{ id: number; nome: string | null }>('select id, nome from materiais where codigo_sap = $1 and id <> $2 order by id', [material.codigo_sap, id])
+      : Promise.resolve([] as Array<{ id: number; nome: string | null }>),
+  ])
+  return { material, fotos, identificacoes, mesmoCodigo }
+}
+
+export async function fotoMaterial(id: number) {
+  await garantirMateriais()
+  return queryOne<{ tipo: string; dados: Buffer }>('select tipo, dados from material_fotos where id = $1', [id])
+}
