@@ -3,6 +3,7 @@ import { GeistMono } from 'geist/font/mono'
 import { GeistSans } from 'geist/font/sans'
 import type { Metadata, Viewport } from 'next'
 import { AtualizacaoApp } from '@/components/atualizacao-app'
+import { VERSAO_APP } from '@/lib/versao'
 import './globals.css'
 
 // Dá mais tempo pro banco (Neon, plano grátis) acordar de uma hibernação antes
@@ -39,7 +40,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="pt-BR" className={`${GeistSans.variable} ${GeistMono.variable}`}>
       <body className="font-sans antialiased">
         {children}
-        <AtualizacaoApp />
+        <AtualizacaoApp versao={VERSAO_APP} />
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
     </html>
