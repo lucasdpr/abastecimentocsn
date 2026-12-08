@@ -243,3 +243,28 @@ p {
     animation: none;
   }
 }
+
+/* Impressão de uma área só (ex.: lista de compras): esconde menu e o resto da página. */
+@media print {
+  body {
+    background: #fff;
+  }
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+  body * {
+    visibility: hidden;
+  }
+  .imprimir,
+  .imprimir * {
+    visibility: visible;
+  }
+  .imprimir {
+    position: absolute;
+    inset: 0 0 auto 0;
+  }
+  .imprimir .card {
+    box-shadow: none;
+  }
+}
