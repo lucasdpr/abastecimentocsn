@@ -3,73 +3,74 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 
+const INTERVALO = 5 * 60 * 1000
+
 /**
- * Registra o service worker e mostra um botão flutuante "Atualizar" quando
- * existe uma versão nova publicada. A troca só acontece quando o usuário
- * clica — nunca sozinha, para não recarregar a tela no meio de um trabalho.
+ * Mostra o botão flutuante "Atualizar" quando sai versão nova do app.
+ * A detecção compara a versão com que esta tela abriu com a publicada agora (/api/versao):
+ * o service worker não serve para isso, porque o arquivo dele não muda a cada deploy.
+ * A troca só acontece quando a pessoa clica — nunca sozinha, para não recarregar no meio de um trabalho.
  */
-export function AtualizacaoApp() {
-  const [espera, setEspera] = useState<ServiceWorker | null>(null)
+export function AtualizacaoApp({ versao }: { versao: string }) {
+  const [nova, setNova] = useState(false)
   const [atualizando, setAtualizando] = useState(false)
 
   useEffect(() => {
-    if (process.env.NODE_ENV !== 'production' || !('serviceWorker' in navigator)) return
+    if (process.env.NODE_ENV !== 'production') return
+    // O service worker continua registrado para o app instalável, a página offline e as notificações.
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
 
-    let cancelado = false
-
-    function observar(registro: ServiceWorkerRegistration) {
-      if (registro.waiting && registro.active) setEspera(registro.waiting)
-      registro.addEventListener('updatefound', () => {
-        const instalando = registro.installing
-        if (!instalando) return
-        instalando.addEventListener('statechange', () => {
-          // Só é "atualização" se já havia um service worker controlando a página antes.
-          if (instalando.state === 'installed' && navigator.serviceWorker.controller && !cancelado) {
-            setEspera(registro.waiting)
-          }
-        })
-      })
+    let ultimaConferencia = 0
+    async function conferir() {
+      if (document.visibilityState !== 'visible' || Date.now() - ultimaConferencia < 30_000) return
+      ultimaConferencia = Date.now()
+      try {
+        const r = await fetch('/api/versao', { cache: 'no-store' })
+        if (!r.ok) return
+        const { versao: publicada } = (await r.json()) as { versao?: string }
+        if (publicada && publicada !== 'dev' && publicada !== versao) setNova(true)
+      } catch {
+        /* sem internet: confere de novo depois */
+      }
     }
 
-    navigator.serviceWorker
-      .register('/sw.js')
-      .then((registro) => {
-        observar(registro)
-        // Confere de tempos em tempos se já saiu versão nova (o navegador já faz isso a cada navegação).
-        const intervalo = setInterval(() => registro.update().catch(() => {}), 60 * 60 * 1000)
-        return () => clearInterval(intervalo)
-      })
-      .catch(() => {})
-
-    let recarregando = false
-    // Na primeira instalação não há versão antiga a substituir: não recarrega.
-    const tinhaControlador = !!navigator.serviceWorker.controller
-    const aoTrocarControlador = () => {
-      if (recarregando || !tinhaControlador) return
-      recarregando = true
-      window.location.reload()
-    }
-    navigator.serviceWorker.addEventListener('controllerchange', aoTrocarControlador)
+    const intervalo = setInterval(conferir, INTERVALO)
+    // Ao voltar para o app (trocou de aba, desbloqueou o celular) confere na hora.
+    document.addEventListener('visibilitychange', conferir)
+    window.addEventListener('focus', conferir)
+    window.addEventListener('online', conferir)
+    conferir()
     return () => {
-      cancelado = true
-      navigator.serviceWorker.removeEventListener('controllerchange', aoTrocarControlador)
+      clearInterval(intervalo)
+      document.removeEventListener('visibilitychange', conferir)
+      window.removeEventListener('focus', conferir)
+      window.removeEventListener('online', conferir)
     }
-  }, [])
+  }, [versao])
 
-  if (!espera) return null
+  if (!nova) return null
 
   return (
-    <div className="fixed inset-x-4 bottom-20 z-40 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 shadow-lg sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-80">
+    <div
+      role="status"
+      className="fixed inset-x-4 bottom-20 z-40 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 shadow-lg sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-80 print:hidden"
+    >
       <span className="text-sm text-ink">Nova versão disponível</span>
       <button
         className="btn btn-primary btn-sm shrink-0"
         disabled={atualizando}
-        onClick={() => {
+        onClick={async () => {
           setAtualizando(true)
-          espera.postMessage({ tipo: 'SKIP_WAITING' })
+          try {
+            const registro = await navigator.serviceWorker?.getRegistration()
+            await registro?.update()
+          } catch {
+            /* segue para recarregar mesmo assim */
+          }
+          window.location.reload()
         }}
       >
-        {atualizando ? <RefreshCw className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+        <RefreshCw className={atualizando ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden />
         {atualizando ? 'Atualizando…' : 'Atualizar'}
       </button>
     </div>
