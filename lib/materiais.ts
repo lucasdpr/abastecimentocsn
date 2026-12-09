@@ -29,6 +29,9 @@ create table if not exists materiais (
   codigo_barras text unique,
   saldo numeric not null default 0,
   ativo boolean not null default true,
+  -- Saldo no SAP (utilização livre) da última importação do relatório do SAP, para comparar com a contagem.
+  saldo_sap numeric,
+  saldo_sap_em timestamptz,
   origem_id text unique,
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
@@ -72,6 +75,17 @@ create table if not exists material_movimentos (
   desfeito boolean not null default false
 );
 create index if not exists material_movimentos_material_idx on material_movimentos (material_id, em desc);
+-- Foto mais recente do estoque no SAP (relatório importado no app), por código de material.
+create table if not exists sap_estoque (
+  codigo text primary key,
+  descricao text,
+  unidade text,
+  quantidade numeric not null,
+  depositos text,
+  importado_em timestamptz not null default now(),
+  importado_por text,
+  arquivo text
+);
 `
 
 let pronto: Promise<void> | null = null
@@ -85,6 +99,8 @@ export function garantirMateriais() {
       alter table materiais add column if not exists codigo_barras text unique;
       alter table materiais add column if not exists saldo numeric not null default 0;
       alter table materiais add column if not exists ativo boolean not null default true;
+      alter table materiais add column if not exists saldo_sap numeric;
+      alter table materiais add column if not exists saldo_sap_em timestamptz;
       ${SCHEMA_MATERIAIS.slice(SCHEMA_MATERIAIS.indexOf('create table if not exists material_movimentos'))}`)
   })().catch((erro) => {
     pronto = null
@@ -109,7 +125,7 @@ export type StatusMaterial = keyof typeof STATUS_MATERIAL
 export const AREAS_MATERIAL = { oficina: 'Oficina', inventario: 'Inventário GMLC', quartinho: 'Quartinho' } as const
 export type AreaMaterial = keyof typeof AREAS_MATERIAL
 
-export type FiltroMateriais = { busca?: string; status?: string; area?: string; pagina?: number }
+export type FiltroMateriais = { busca?: string; status?: string; area?: string; falta?: string; pagina?: number }
 export type LinhaMaterial = {
   id: number
   codigo_sap: string | null
@@ -127,7 +143,7 @@ export type LinhaMaterial = {
 
 const POR_PAGINA = 24
 
-export async function listarMateriais({ busca, status, area, pagina = 1 }: FiltroMateriais) {
+export async function listarMateriais({ busca, status, area, falta, pagina = 1 }: FiltroMateriais) {
   await garantirMateriais()
   const params: unknown[] = []
   const where: string[] = []
@@ -139,6 +155,9 @@ export async function listarMateriais({ busca, status, area, pagina = 1 }: Filtr
     params.push(area)
     where.push(`m.area = $${params.length}`)
   }
+  // falta=foto: sem nenhuma foto; falta=codigo: contado mas ainda sem código SAP.
+  if (falta === 'foto') where.push('not exists (select 1 from material_fotos f where f.material_id = m.id)')
+  if (falta === 'codigo') where.push('m.codigo_sap is null and m.quantidade_contada is not null')
   const termo = busca?.trim()
   if (termo) {
     params.push(`%${termo}%`)
@@ -185,6 +204,8 @@ export type DetalheMaterial = {
   observacao: string | null
   lote: string | null
   numero_no_lote: number | null
+  saldo_sap: string | null
+  saldo_sap_em: string | null
   criado_em: string
 }
 export type Identificacao = {
@@ -205,7 +226,7 @@ export async function detalheMaterial(id: number) {
   await garantirMateriais()
   const material = await queryOne<DetalheMaterial>(
     `select id, codigo_sap, nome, unidade, onde_usa, area, status, nao_sei, quantidade_contada, estoque_minimo, estoque_maximo,
-            observacao, lote, numero_no_lote, criado_em from materiais where id = $1`,
+            observacao, lote, numero_no_lote, saldo_sap, saldo_sap_em, criado_em from materiais where id = $1`,
     [id],
   )
   if (!material) return null

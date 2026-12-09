@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { FileSpreadsheet, ImageOff, ListChecks, Plus } from 'lucide-react'
+import { FileSpreadsheet, ImageOff, ListChecks, Plus, Scale } from 'lucide-react'
 import { Busca, Cabecalho, Filtros, Paginacao, Selo, Vazio } from '@/components/ui'
 import { BaixarFotos } from '@/components/baixar-fotos'
 import { exigirUsuario, pode } from '@/lib/auth'
@@ -8,7 +8,7 @@ import { AREAS_MATERIAL, fotosPendentes, listarMateriais, STATUS_MATERIAL, type 
 
 export const metadata = { title: 'Materiais' }
 
-type Params = { busca?: string; status?: string; area?: string; pagina?: string }
+type Params = { busca?: string; status?: string; area?: string; falta?: string; pagina?: string }
 
 const TOM_STATUS: Record<StatusMaterial, 'critico' | 'alerta' | 'bom'> = { pendente: 'critico', respondido: 'alerta', confirmado: 'bom' }
 
@@ -18,11 +18,11 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
   const pagina = Math.max(1, Number(sp.pagina) || 1)
   const admin = pode.administrar(usuario)
   const [{ linhas, total, porPagina, contagem }, semFoto] = await Promise.all([
-    listarMateriais({ busca: sp.busca, status: sp.status, area: sp.area, pagina }),
+    listarMateriais({ busca: sp.busca, status: sp.status, area: sp.area, falta: sp.falta, pagina }),
     admin ? fotosPendentes() : Promise.resolve(0),
   ])
   const todos = Object.values(contagem).reduce((a, b) => a + (b ?? 0), 0)
-  const parametros = { busca: sp.busca, status: sp.status, area: sp.area }
+  const parametros = { busca: sp.busca, status: sp.status, area: sp.area, falta: sp.falta }
 
   return (
     <>
@@ -32,6 +32,11 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
         acoes={
           <>
             {admin && semFoto > 0 && <BaixarFotos pendentes={semFoto} />}
+            {pode.verGestao(usuario) && (
+              <Link href="/materiais/sap" className="btn">
+                <Scale className="size-4" aria-hidden /> Conferir com SAP
+              </Link>
+            )}
             {pode.verGestao(usuario) && (
               <a href="/api/exportar-materiais?tipo=catalogo" className="btn">
                 <FileSpreadsheet className="size-4" aria-hidden /> Excel
@@ -47,7 +52,7 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
         }
       />
       <div className="mb-4 space-y-3">
-        <Busca placeholder="Nome, código SAP ou onde usa…" valor={sp.busca} ocultos={{ status: sp.status, area: sp.area }} />
+        <Busca placeholder="Nome, código SAP ou onde usa…" valor={sp.busca} ocultos={{ status: sp.status, area: sp.area, falta: sp.falta }} />
         <Filtros
           base="/materiais"
           parametros={parametros}
@@ -62,6 +67,16 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
           parametros={parametros}
           chave="area"
           opcoes={[{ valor: '', rotulo: 'Todas as áreas' }, ...Object.entries(AREAS_MATERIAL).map(([valor, rotulo]) => ({ valor, rotulo }))]}
+        />
+        <Filtros
+          base="/materiais"
+          parametros={parametros}
+          chave="falta"
+          opcoes={[
+            { valor: '', rotulo: 'Tudo' },
+            { valor: 'foto', rotulo: 'Sem foto' },
+            { valor: 'codigo', rotulo: 'Contado sem código' },
+          ]}
         />
       </div>
 

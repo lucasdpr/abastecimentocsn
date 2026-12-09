@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { exigirUsuario, pode, type Usuario } from '@/lib/auth'
 import { baixarFotosPendentes } from '@/lib/materiais'
+import { importarSaldoSap, type LinhaSap } from '@/lib/sap'
 import {
   adicionarFoto,
   escolherResposta,
@@ -145,5 +146,21 @@ export async function enviarFoto(_anterior: Estado, form: FormData): Promise<Est
     return { ok: true }
   } catch (erro) {
     return { erro: mensagem(erro, 'Falha ao enviar a foto.') }
+  }
+}
+
+export type ResultadoSap = { ok?: boolean; erro?: string; codigos?: number; linhas?: number; materiaisAtualizados?: number } | null
+
+/** Importa o relatório de estoque do SAP (linhas já lidas no navegador). Só quem edita o estoque. */
+export async function importarSap(linhas: LinhaSap[], completo: boolean, arquivo: string): Promise<ResultadoSap> {
+  const usuario = await exigirUsuario(pode.editar)
+  try {
+    if (!Array.isArray(linhas) || linhas.length > 50_000) return { erro: 'Relatório vazio ou grande demais.' }
+    const r = await importarSaldoSap(linhas, completo, quem(usuario), String(arquivo).slice(0, 200))
+    revalidatePath('/materiais')
+    revalidatePath('/materiais/sap')
+    return { ok: true, ...r }
+  } catch (erro) {
+    return { erro: mensagem(erro, 'Falha ao importar o relatório.') }
   }
 }

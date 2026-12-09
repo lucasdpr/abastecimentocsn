@@ -381,6 +381,9 @@ create table if not exists materiais (
   codigo_barras text unique,
   saldo numeric not null default 0,
   ativo boolean not null default true,
+  -- Saldo no SAP (utilização livre) da última importação do relatório do SAP, para comparar com a contagem.
+  saldo_sap numeric,
+  saldo_sap_em timestamptz,
   origem_id text unique,
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
@@ -424,3 +427,14 @@ create table if not exists material_movimentos (
   desfeito boolean not null default false
 );
 create index if not exists material_movimentos_material_idx on material_movimentos (material_id, em desc);
+-- Foto mais recente do estoque no SAP (relatório importado no app), por código de material.
+create table if not exists sap_estoque (
+  codigo text primary key,
+  descricao text,
+  unidade text,
+  quantidade numeric not null,
+  depositos text,
+  importado_em timestamptz not null default now(),
+  importado_por text,
+  arquivo text
+);

@@ -67,7 +67,27 @@ export default async function PaginaMaterial({ params }: { params: Promise<{ id:
               <Campo rotulo="Onde usa" valor={m.onde_usa} />
               <Campo rotulo="Unidade" valor={m.unidade} />
               <Campo rotulo="Quantidade contada" valor={quantidade(m.quantidade_contada, m.unidade)} />
-              <Campo rotulo="Mínimo / máximo" valor={m.estoque_minimo != null || m.estoque_maximo != null ? `${m.estoque_minimo ?? '—'} / ${m.estoque_maximo ?? '—'}` : null} />
+              <Campo
+                rotulo="Saldo no SAP"
+                valor={
+                  m.saldo_sap != null && (
+                    <>
+                      {quantidade(m.saldo_sap, m.unidade)}
+                      {m.quantidade_contada != null && Number(m.quantidade_contada) !== Number(m.saldo_sap) && (
+                        <span className="ml-2 text-xs font-semibold text-crit-ink">
+                          {Number(m.quantidade_contada) > Number(m.saldo_sap) ? 'sobra' : 'falta'}{' '}
+                          {numero(Math.abs(Number(m.quantidade_contada) - Number(m.saldo_sap)))}
+                        </span>
+                      )}
+                      {m.saldo_sap_em && <span className="block text-xs text-muted">em {dataHora(m.saldo_sap_em)}</span>}
+                    </>
+                  )
+                }
+              />
+              <Campo
+                rotulo="Mínimo / máximo"
+                valor={m.estoque_minimo != null || m.estoque_maximo != null ? `${m.estoque_minimo ?? '—'} / ${m.estoque_maximo ?? '—'}` : null}
+              />
               <Campo rotulo="Origem" valor={m.lote ? `${m.lote}${m.numero_no_lote ? ` · foto ${m.numero_no_lote}` : ''}` : null} />
               <Campo rotulo="Cadastrado em" valor={dataHora(m.criado_em)} />
             </dl>
@@ -87,7 +107,11 @@ export default async function PaginaMaterial({ params }: { params: Promise<{ id:
             )}
           </Painel>
 
-          <Painel titulo={`Respostas (${identificacoes.length})`} descricao="Cada pessoa que identificou este material. A escolhida vale para o catálogo." corpo="tabela">
+          <Painel
+            titulo={`Respostas (${identificacoes.length})`}
+            descricao="Cada pessoa que identificou este material. A escolhida vale para o catálogo."
+            corpo="tabela"
+          >
             {identificacoes.length ? (
               <ul className="divide-y divide-line">
                 {identificacoes.map((r) => (
