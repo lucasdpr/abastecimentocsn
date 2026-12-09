@@ -57,7 +57,7 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
         }
       />
       <div className="mb-4 space-y-3">
-        <Busca placeholder="Nome, código SAP ou onde usa…" valor={sp.busca} ocultos={{ status: sp.status, area: sp.area, falta: sp.falta }} />
+        <Busca placeholder="Nome, código SAP, onde usa ou prateleira (ex.: A8)…" valor={sp.busca} ocultos={{ status: sp.status, area: sp.area, falta: sp.falta }} />
         <Filtros
           base="/materiais"
           parametros={parametros}
@@ -105,7 +105,10 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
                   </div>
                   <div className="space-y-1.5 p-3">
                     <p className="truncate text-sm font-medium text-ink">{m.nome || (m.nao_sei ? 'Ninguém soube identificar' : 'Sem nome ainda')}</p>
-                    <p className="codigo truncate text-xs text-muted">{m.codigo_sap ? `SAP ${m.codigo_sap}` : 'Sem código SAP'}</p>
+                    <p className="codigo truncate text-xs text-muted">
+                      {m.codigo_sap ? `SAP ${m.codigo_sap}` : 'Sem código SAP'}
+                      {m.localizacao ? ` · ${m.localizacao}` : ''}
+                    </p>
                     <div className="flex flex-wrap gap-1">
                       <Selo tom={TOM_STATUS[m.status]} icone={false}>
                         {STATUS_MATERIAL[m.status]}

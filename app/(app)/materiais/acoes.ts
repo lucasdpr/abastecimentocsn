@@ -64,6 +64,7 @@ function dadosMaterial(form: FormData): DadosMaterial {
     estoque_minimo: num(form, 'estoque_minimo'),
     estoque_maximo: num(form, 'estoque_maximo'),
     observacao: txt(form, 'observacao'),
+    localizacao: txt(form, 'localizacao'),
   }
 }
 

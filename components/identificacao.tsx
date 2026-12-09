@@ -153,6 +153,7 @@ export function BotaoEscolher({ materialId, respostaId }: { materialId: number; 
 
 type ValoresMaterial = {
   id?: number
+  localizacao?: string | null
   nome?: string | null
   codigo_sap?: string | null
   onde_usa?: string | null
@@ -250,6 +251,10 @@ export function FormMaterial({
           </div>
         </div>
         <div className="sm:col-span-2">
+          <label className="label" htmlFor="m-loc">
+            Localização (prateleira)
+          </label>
+          <input id="m-loc" className="input mb-3" name="localizacao" defaultValue={material.localizacao ?? ''} placeholder="Ex.: A8" />
           <label className="label" htmlFor="m-obs">
             Observação
           </label>
