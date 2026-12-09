@@ -22,3 +22,24 @@ export function semAcento(texto: string) {
 }
 
 export const PREFIXO_ROBO = '[Robô]'
+
+/** Planilha enviada pelo robô (xlsx, ou csv/txt exportado do SAP) em matrizes de valores, uma por aba. */
+export async function abasDoArquivo(arquivo: File): Promise<unknown[][][]> {
+  const { linhasDeTexto, matrizDaPlanilha } = await import('@/lib/leitura-sap')
+  if (/\.(csv|txt)$/i.test(arquivo.name)) {
+    // O SAP costuma exportar TXT em Windows-1252: se vier caractere inválido em UTF-8, relê como latin1.
+    const bytes = Buffer.from(await arquivo.arrayBuffer())
+    let texto = bytes.toString('utf8')
+    if (texto.includes('�')) texto = bytes.toString('latin1')
+    return [linhasDeTexto(texto)]
+  }
+  const ExcelJS = (await import('exceljs')).default
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(Buffer.from(await arquivo.arrayBuffer()) as unknown as ArrayBuffer)
+  return wb.worksheets.map((ws) => matrizDaPlanilha(ws))
+}
+
+/** Resposta em texto simples para a caixa de mensagem do robô. */
+export function respostaRobo(status: number, linhas: string[]) {
+  return new Response(semAcento(linhas.join('\r\n')) + '\r\n', { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+}

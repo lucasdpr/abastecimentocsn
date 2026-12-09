@@ -3,12 +3,13 @@ import { ArrowLeft } from 'lucide-react'
 import { Cabecalho, Painel, Selo, Vazio } from '@/components/ui'
 import { ImportarSap } from '@/components/importar-sap'
 import { exigirUsuario, pode } from '@/lib/auth'
-import { dataHora, numero } from '@/lib/formato'
+import { dataHora, moeda, numero } from '@/lib/formato'
 import { conferenciaSap, type ItemConferencia } from '@/lib/sap'
 
 export const metadata = { title: 'Conferência com o SAP' }
 
 function Tabela({ itens, diferenca = false }: { itens: ItemConferencia[]; diferenca?: boolean }) {
+  const comValor = itens.some((i) => i.valor_grupo != null)
   return (
     <div className="overflow-x-auto">
       <table className="tabela">
@@ -19,6 +20,7 @@ function Tabela({ itens, diferenca = false }: { itens: ItemConferencia[]; difere
             <th className="text-right">Contado</th>
             <th className="text-right">SAP</th>
             {diferenca && <th className="text-right">Diferença</th>}
+            {comValor && <th className="text-right">{diferenca ? 'Valor da diferença' : 'Valor no SAP'}</th>}
           </tr>
         </thead>
         <tbody>
@@ -47,6 +49,7 @@ function Tabela({ itens, diferenca = false }: { itens: ItemConferencia[]; difere
                     {dif == null ? '—' : `${dif > 0 ? 'sobra ' : 'falta '}${numero(Math.abs(dif))}`}
                   </td>
                 )}
+                {comValor && <td className="text-right whitespace-nowrap">{i.valor_grupo == null ? '—' : moeda(i.valor_grupo)}</td>}
               </tr>
             )
           })}
@@ -58,7 +61,8 @@ function Tabela({ itens, diferenca = false }: { itens: ItemConferencia[]; difere
 
 export default async function PaginaConferenciaSap() {
   const usuario = await exigirUsuario(pode.verGestao)
-  const { grupos, contadosSemCodigo, ultima } = await conferenciaSap()
+  const { grupos, valores, contadosSemCodigo, ultima } = await conferenciaSap()
+  const reais = (v: number | null) => (v == null ? '' : ` · ${moeda(v)}`)
 
   return (
     <>
@@ -70,7 +74,7 @@ export default async function PaginaConferenciaSap() {
         titulo="Conferência com o SAP"
         descricao={
           ultima
-            ? `Saldo do SAP de ${dataHora(ultima.em)}${ultima.arquivo ? ` (${ultima.arquivo})` : ''}, ${numero(ultima.codigos)} códigos. Contado = soma da contagem dos cadastros com o código.`
+            ? `Saldo do SAP de ${dataHora(ultima.em)}${ultima.arquivo ? ` (${ultima.arquivo})` : ''}, ${numero(ultima.codigos)} códigos${ultima.valor != null && ultima.com_preco ? `, valor total ${moeda(Number(ultima.valor))}${ultima.com_preco < ultima.codigos ? ` (${numero(ultima.com_preco)} com preço)` : ''}` : ' (sem preço médio: suba a ZMR37 ou MB52 com preço/valor para ver em R$)'}. Contado = soma da contagem dos cadastros com o código.`
             : 'Ainda não há relatório do SAP no app. Suba o relatório de estoque para comparar com a contagem.'
         }
       />
@@ -86,10 +90,16 @@ export default async function PaginaConferenciaSap() {
         )}
 
         <div className="flex flex-wrap gap-2 text-sm">
-          <Selo tom="critico">{numero(grupos.diverge.length)} com diferença</Selo>
-          <Selo tom="alerta">{numero(grupos.semContagem.length)} no SAP sem contagem</Selo>
+          <Selo tom="critico">
+            {numero(grupos.diverge.length)} com diferença{reais(valores.diverge)}
+          </Selo>
+          <Selo tom="alerta">
+            {numero(grupos.semContagem.length)} no SAP sem contagem{reais(valores.semContagem)}
+          </Selo>
           <Selo tom="info">{numero(grupos.foraDoRelatorio.length)} contados fora do relatório</Selo>
-          <Selo tom="bom">{numero(grupos.bate.length)} batem</Selo>
+          <Selo tom="bom">
+            {numero(grupos.bate.length)} batem{reais(valores.bate)}
+          </Selo>
           <Link href="/materiais?falta=codigo" className="underline-offset-2 hover:underline">
             <Selo tom="neutro">{numero(contadosSemCodigo)} contados sem código</Selo>
           </Link>

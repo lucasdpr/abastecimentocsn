@@ -8,6 +8,7 @@ import {
   Bot,
   ClipboardList,
   ScanBarcode,
+  ShoppingBasket,
   FileClock,
   LayoutDashboard,
   LogOut,
@@ -59,6 +60,7 @@ export function Navegacao({
       itens: [
         { href: '/ordens', rotulo: 'Ordens', icone: ClipboardList },
         { href: '/materiais', rotulo: 'Materiais', icone: Package },
+        { href: '/pedidos', rotulo: 'Pedidos', icone: ShoppingBasket },
         { href: '/consumo', rotulo: 'Consumo', icone: ScanBarcode },
         { href: '/alertas', rotulo: 'Cobranças', icone: Bell, perfis: GESTAO, selo: alertas },
         { href: '/fup', rotulo: 'Follow-up', icone: Truck, perfis: GESTAO },

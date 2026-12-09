@@ -3,103 +3,21 @@
 import { useState, useTransition } from 'react'
 import { FileUp } from 'lucide-react'
 import { importarSap, type ResultadoSap } from '@/app/(app)/materiais/acoes'
+import { lerEstoque, linhasDeTexto, matrizDaPlanilha, type LinhaEstoque } from '@/lib/leitura-sap'
 
-type Linha = { codigo: string; descricao: string | null; unidade: string | null; quantidade: number; deposito: string | null }
-type Lido = { arquivo: string; linhas: Linha[]; colunas: string[]; ignoradas: number }
-
-const normal = (s: unknown) =>
-  String(s ?? '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .trim()
-
-/** Reconhece as colunas pelo cabeçalho: serve para MB52, ZMR37 ou planilha montada (código / nome / quantidade). */
-function mapear(cabecalho: unknown[]) {
-  const h = cabecalho.map(normal)
-  const achar = (teste: (t: string) => boolean) => h.findIndex((t) => t && teste(t))
-  const codigo = achar((t) => t === 'material' || t.startsWith('cod') || t.includes('codigo') || t === 'n material' || t === 'no material')
-  const quantidade = achar((t) => t.includes('utiliza') || t.startsWith('quant') || t.startsWith('qtd') || t.includes('saldo') || t === 'estoque')
-  if (codigo < 0 || quantidade < 0) return null
-  return {
-    codigo,
-    quantidade,
-    descricao: achar((t) => t.includes('descri') || t.includes('texto') || t === 'nome'),
-    unidade: achar((t) => t.startsWith('unid') || t === 'um' || t === 'umb' || t === 'un'),
-    deposito: achar((t) => t.includes('deposito') || t === 'dep' || t === 'dep.'),
-    rotulos: cabecalho.map((c) => String(c ?? '')),
-  }
-}
-
-/** "1.320,000" (Brasil), "1,320.000" (SAP em inglês), "1320" ou número da célula. */
-function numero(v: unknown) {
-  if (typeof v === 'number') return v
-  let t = String(v ?? '')
-    .replace(/\s/g, '')
-    .replace(/-$/, '')
-  const negativo = /-$/.test(String(v ?? '').trim()) || t.startsWith('-')
-  t = t.replace(/^-/, '')
-  if (!t) return NaN
-  const ultimaVirgula = t.lastIndexOf(',')
-  const ultimoPonto = t.lastIndexOf('.')
-  if (ultimaVirgula > ultimoPonto) t = t.replace(/\./g, '').replace(',', '.')
-  else if (ultimoPonto > ultimaVirgula && ultimaVirgula >= 0) t = t.replace(/,/g, '')
-  const n = Number(t)
-  return negativo ? -n : n
-}
-
-function converter(linhasBrutas: unknown[][], arquivo: string): Lido | null {
-  for (let i = 0; i < Math.min(10, linhasBrutas.length); i++) {
-    const mapa = mapear(linhasBrutas[i])
-    if (!mapa) continue
-    const linhas: Linha[] = []
-    let ignoradas = 0
-    for (const bruta of linhasBrutas.slice(i + 1)) {
-      const codigo = String(bruta[mapa.codigo] ?? '').trim()
-      const quantidade = numero(bruta[mapa.quantidade])
-      if (!codigo || !Number.isFinite(quantidade)) {
-        if (bruta.some((c) => String(c ?? '').trim())) ignoradas++
-        continue
-      }
-      const texto = (indice: number) => (indice >= 0 ? String(bruta[indice] ?? '').trim() || null : null)
-      linhas.push({ codigo, quantidade, descricao: texto(mapa.descricao), unidade: texto(mapa.unidade), deposito: texto(mapa.deposito) })
-    }
-    const colunas = [mapa.codigo, mapa.descricao, mapa.quantidade, mapa.unidade, mapa.deposito].filter((c) => c >= 0).map((c) => mapa.rotulos[c])
-    return { arquivo, linhas, colunas, ignoradas }
-  }
-  return null
-}
+type Lido = { arquivo: string; linhas: LinhaEstoque[]; colunas: string[]; ignoradas: number }
 
 async function lerArquivo(arquivo: File): Promise<Lido | null> {
   if (/\.(csv|txt)$/i.test(arquivo.name)) {
-    const texto = await arquivo.text()
-    const linhas = texto.split(/\r?\n/)
-    const amostra = linhas.slice(0, 10).join('\n')
-    const separador = ['\t', ';', '|', ','].sort((a, b) => amostra.split(b).length - amostra.split(a).length)[0]
-    return converter(
-      linhas.map((l) => l.split(separador)),
-      arquivo.name,
-    )
+    const r = lerEstoque(linhasDeTexto(await arquivo.text()))
+    return r ? { arquivo: arquivo.name, ...r } : null
   }
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load(await arquivo.arrayBuffer())
   for (const ws of wb.worksheets) {
-    const linhas: unknown[][] = []
-    ws.eachRow({ includeEmpty: true }, (row) => {
-      const valores = (row.values as unknown[]).slice(1).map((v) => {
-        if (v && typeof v === 'object') {
-          const o = v as Record<string, unknown>
-          if ('result' in o) return o.result
-          if ('text' in o) return o.text
-          if ('richText' in o && Array.isArray(o.richText)) return (o.richText as Array<{ text: string }>).map((r) => r.text).join('')
-        }
-        return v
-      })
-      linhas.push(valores)
-    })
-    const lido = converter(linhas, arquivo.name)
-    if (lido?.linhas.length) return lido
+    const r = lerEstoque(matrizDaPlanilha(ws))
+    if (r?.linhas.length) return { arquivo: arquivo.name, ...r }
   }
   return null
 }
@@ -158,6 +76,7 @@ export function ImportarSap() {
               <li key={i} className="codigo truncate">
                 {l.codigo} · {l.descricao ?? '—'} · {l.quantidade.toLocaleString('pt-BR')} {l.unidade ?? ''}
                 {l.deposito ? ` · dep. ${l.deposito}` : ''}
+                {l.preco != null ? ` · R$ ${l.preco.toLocaleString('pt-BR')} cada` : ''}
               </li>
             ))}
           </ul>

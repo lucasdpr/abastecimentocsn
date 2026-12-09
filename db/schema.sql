@@ -433,8 +433,56 @@ create table if not exists sap_estoque (
   descricao text,
   unidade text,
   quantidade numeric not null,
+  -- Preço médio do SAP (ZMR37) e valor do saldo (quantidade × preço, ou a coluna de valor do relatório).
+  preco_medio numeric,
+  valor numeric,
   depositos text,
   importado_em timestamptz not null default now(),
   importado_por text,
   arquivo text
 );
+-- Reservas do SAP trazidas pelo robô (MB24). O texto da reserva leva o número do pedido do app (SOL-0001).
+create table if not exists sap_reservas (
+  reserva text not null,
+  item int not null default 0,
+  codigo text,
+  descricao text,
+  quantidade numeric,
+  quantidade_retirada numeric,
+  unidade text,
+  data_necessidade date,
+  texto text,
+  recebedor text,
+  ordem text,
+  centro_custo text,
+  eliminado boolean not null default false,
+  baixado boolean not null default false,
+  solicitacao int,
+  atualizado_em timestamptz not null default now(),
+  primary key (reserva, item)
+);
+create index if not exists sap_reservas_solicitacao_idx on sap_reservas (solicitacao);
+-- Pedidos de material feitos no app (SOL-0001): a Érica cria a reserva no SAP com esse número no texto.
+create table if not exists solicitacoes (
+  id serial primary key,
+  usuario_id int,
+  solicitante text not null,
+  destino text,
+  observacao text,
+  status text not null default 'aberta' check (status in ('aberta', 'reservada', 'retirada', 'cancelada')),
+  reserva text,
+  motivo_cancelamento text,
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now()
+);
+create index if not exists solicitacoes_status_idx on solicitacoes (status, criado_em desc);
+create table if not exists solicitacao_itens (
+  id serial primary key,
+  solicitacao_id int not null references solicitacoes (id) on delete cascade,
+  material_id int references materiais (id) on delete set null,
+  codigo_sap text,
+  descricao text not null,
+  quantidade numeric not null,
+  unidade text
+);
+create index if not exists solicitacao_itens_solicitacao_idx on solicitacao_itens (solicitacao_id);
