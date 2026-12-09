@@ -40,6 +40,8 @@ create table if not exists materiais (
   ordem_manutencao text,
   tipo_evento text,
   motivo_devolucao text,
+  -- Onde fica no almoxarifado da oficina (prateleira, ex.: A8 ou "A8, A10").
+  localizacao text,
   origem_id text unique,
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
@@ -164,6 +166,7 @@ export function garantirMateriais() {
       alter table materiais add column if not exists ordem_manutencao text;
       alter table materiais add column if not exists tipo_evento text;
       alter table materiais add column if not exists motivo_devolucao text;
+      alter table materiais add column if not exists localizacao text;
       ${SCHEMA_MATERIAIS.slice(SCHEMA_MATERIAIS.indexOf('create table if not exists sap_estoque'), SCHEMA_MATERIAIS.indexOf('create table if not exists sap_reservas'))}
       alter table sap_estoque add column if not exists preco_medio numeric;
       alter table sap_estoque add column if not exists valor numeric;
@@ -201,6 +204,7 @@ export type LinhaMaterial = {
   status: StatusMaterial
   nao_sei: boolean
   quantidade_contada: string | null
+  localizacao: string | null
   foto_id: number | null
   n_respostas: number
   divergente: boolean
@@ -228,12 +232,12 @@ export async function listarMateriais({ busca, status, area, falta, pagina = 1 }
   if (termo) {
     params.push(`%${termo}%`)
     const i = params.length
-    where.push(`(m.nome ilike $${i} or m.codigo_sap ilike $${i} or m.onde_usa ilike $${i} or m.observacao ilike $${i})`)
+    where.push(`(m.nome ilike $${i} or m.codigo_sap ilike $${i} or m.onde_usa ilike $${i} or m.observacao ilike $${i} or m.localizacao ilike $${i})`)
   }
   const sqlWhere = where.length ? `where ${where.join(' and ')}` : ''
   const [linhas, total, contagem] = await Promise.all([
     query<LinhaMaterial>(
-      `select m.id, m.codigo_sap, m.nome, m.unidade, m.area, m.status, m.nao_sei, m.quantidade_contada,
+      `select m.id, m.codigo_sap, m.nome, m.unidade, m.area, m.status, m.nao_sei, m.quantidade_contada, m.localizacao,
               (select f.id from material_fotos f where f.material_id = m.id order by f.principal desc, f.id limit 1) as foto_id,
               (select count(*)::int from material_identificacoes i where i.material_id = m.id) as n_respostas,
               (select count(distinct lower(i.codigo_sap)) > 1 from material_identificacoes i
@@ -272,6 +276,7 @@ export type DetalheMaterial = {
   numero_no_lote: number | null
   saldo_sap: string | null
   saldo_sap_em: string | null
+  localizacao: string | null
   criado_em: string
 }
 export type Identificacao = {
@@ -292,7 +297,7 @@ export async function detalheMaterial(id: number) {
   await garantirMateriais()
   const material = await queryOne<DetalheMaterial>(
     `select id, codigo_sap, nome, unidade, onde_usa, area, status, nao_sei, quantidade_contada, estoque_minimo, estoque_maximo,
-            observacao, lote, numero_no_lote, saldo_sap, saldo_sap_em, criado_em from materiais where id = $1`,
+            observacao, lote, numero_no_lote, saldo_sap, saldo_sap_em, localizacao, criado_em from materiais where id = $1`,
     [id],
   )
   if (!material) return null

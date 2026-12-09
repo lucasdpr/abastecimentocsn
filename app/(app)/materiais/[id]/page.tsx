@@ -88,6 +88,7 @@ export default async function PaginaMaterial({ params }: { params: Promise<{ id:
                 rotulo="Mínimo / máximo"
                 valor={m.estoque_minimo != null || m.estoque_maximo != null ? `${m.estoque_minimo ?? '—'} / ${m.estoque_maximo ?? '—'}` : null}
               />
+              <Campo rotulo="Localização" valor={m.localizacao} />
               <Campo rotulo="Origem" valor={m.lote ? `${m.lote}${m.numero_no_lote ? ` · foto ${m.numero_no_lote}` : ''}` : null} />
               <Campo rotulo="Cadastrado em" valor={dataHora(m.criado_em)} />
             </dl>

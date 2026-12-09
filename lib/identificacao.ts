@@ -89,6 +89,7 @@ export type DadosMaterial = {
   estoque_minimo: number | null
   estoque_maximo: number | null
   observacao: string | null
+  localizacao?: string | null
 }
 
 function validar(d: DadosMaterial) {
@@ -119,11 +120,24 @@ export async function salvarMaterial(id: number, d: DadosMaterial, confirmar: bo
   if (confirmar && !nome) throw new Error('Para confirmar, informe o nome.')
   const r = await queryOne<{ id: number }>(
     `update materiais set nome = $2, codigo_sap = $3, onde_usa = $4, unidade = $5, area = $6, quantidade_contada = $7,
-            estoque_minimo = $8, estoque_maximo = $9, observacao = $10,
+            estoque_minimo = $8, estoque_maximo = $9, observacao = $10, localizacao = $12,
             status = case when $11 then 'confirmado' else status end, nao_sei = case when $11 then false else nao_sei end,
             atualizado_em = now()
       where id = $1 returning id`,
-    [id, nome, codigo, texto(d.onde_usa), texto(d.unidade), d.area, d.quantidade_contada, d.estoque_minimo, d.estoque_maximo, texto(d.observacao), confirmar],
+    [
+      id,
+      nome,
+      codigo,
+      texto(d.onde_usa),
+      texto(d.unidade),
+      d.area,
+      d.quantidade_contada,
+      d.estoque_minimo,
+      d.estoque_maximo,
+      texto(d.observacao),
+      confirmar,
+      texto(d.localizacao),
+    ],
   )
   if (!r) throw new Error('Material não encontrado.')
 }
@@ -138,8 +152,8 @@ export async function novoMaterial(d: DadosMaterial, foto: Foto | null, confirma
   const codigo = normalizarCodigo(d.codigo_sap)
   if (!foto && !nome && !codigo) throw new Error('Mande pelo menos a foto, o nome ou o código.')
   const novo = await queryOne<{ id: number }>(
-    `insert into materiais (nome, codigo_sap, onde_usa, unidade, area, quantidade_contada, estoque_minimo, estoque_maximo, observacao, status)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
+    `insert into materiais (nome, codigo_sap, onde_usa, unidade, area, quantidade_contada, estoque_minimo, estoque_maximo, observacao, status, localizacao)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
     [
       nome,
       codigo,
@@ -151,6 +165,7 @@ export async function novoMaterial(d: DadosMaterial, foto: Foto | null, confirma
       d.estoque_maximo,
       texto(d.observacao),
       confirmar && nome ? 'confirmado' : 'pendente',
+      texto(d.localizacao),
     ],
   )
   const id = novo!.id

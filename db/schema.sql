@@ -392,6 +392,8 @@ create table if not exists materiais (
   ordem_manutencao text,
   tipo_evento text,
   motivo_devolucao text,
+  -- Onde fica no almoxarifado da oficina (prateleira, ex.: A8 ou "A8, A10").
+  localizacao text,
   origem_id text unique,
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
