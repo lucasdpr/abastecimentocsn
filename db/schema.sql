@@ -384,6 +384,14 @@ create table if not exists materiais (
   -- Saldo no SAP (utilização livre) da última importação do relatório do SAP, para comparar com a contagem.
   saldo_sap numeric,
   saldo_sap_em timestamptz,
+  -- Auto declaração (modelo "Base GGMA"): o que a gerência faz com o material que está com ela.
+  gerencia text,
+  tipo_material text check (tipo_material in ('consumo', 'sobressalente')),
+  definicao text check (definicao in ('aplicar', 'devolver')),
+  data_aplicacao date,
+  ordem_manutencao text,
+  tipo_evento text,
+  motivo_devolucao text,
   origem_id text unique,
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()

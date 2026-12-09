@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { FileSpreadsheet, ImageOff, ListChecks, Plus, Scale } from 'lucide-react'
+import { ClipboardCheck, FileSpreadsheet, ImageOff, ListChecks, Plus, Scale } from 'lucide-react'
 import { Busca, Cabecalho, Filtros, Paginacao, Selo, Vazio } from '@/components/ui'
 import { BaixarFotos } from '@/components/baixar-fotos'
 import { exigirUsuario, pode } from '@/lib/auth'
@@ -32,6 +32,11 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
         acoes={
           <>
             {admin && semFoto > 0 && <BaixarFotos pendentes={semFoto} />}
+            {pode.verGestao(usuario) && (
+              <Link href="/materiais/autodeclaracao" className="btn">
+                <ClipboardCheck className="size-4" aria-hidden /> Auto declaração
+              </Link>
+            )}
             {pode.verGestao(usuario) && (
               <Link href="/materiais/sap" className="btn">
                 <Scale className="size-4" aria-hidden /> Conferir com SAP

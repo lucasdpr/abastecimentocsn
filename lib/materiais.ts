@@ -32,6 +32,14 @@ create table if not exists materiais (
   -- Saldo no SAP (utilização livre) da última importação do relatório do SAP, para comparar com a contagem.
   saldo_sap numeric,
   saldo_sap_em timestamptz,
+  -- Auto declaração (modelo "Base GGMA"): o que a gerência faz com o material que está com ela.
+  gerencia text,
+  tipo_material text check (tipo_material in ('consumo', 'sobressalente')),
+  definicao text check (definicao in ('aplicar', 'devolver')),
+  data_aplicacao date,
+  ordem_manutencao text,
+  tipo_evento text,
+  motivo_devolucao text,
   origem_id text unique,
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
@@ -149,6 +157,13 @@ export function garantirMateriais() {
       alter table materiais add column if not exists ativo boolean not null default true;
       alter table materiais add column if not exists saldo_sap numeric;
       alter table materiais add column if not exists saldo_sap_em timestamptz;
+      alter table materiais add column if not exists gerencia text;
+      alter table materiais add column if not exists tipo_material text check (tipo_material in ('consumo', 'sobressalente'));
+      alter table materiais add column if not exists definicao text check (definicao in ('aplicar', 'devolver'));
+      alter table materiais add column if not exists data_aplicacao date;
+      alter table materiais add column if not exists ordem_manutencao text;
+      alter table materiais add column if not exists tipo_evento text;
+      alter table materiais add column if not exists motivo_devolucao text;
       ${SCHEMA_MATERIAIS.slice(SCHEMA_MATERIAIS.indexOf('create table if not exists sap_estoque'), SCHEMA_MATERIAIS.indexOf('create table if not exists sap_reservas'))}
       alter table sap_estoque add column if not exists preco_medio numeric;
       alter table sap_estoque add column if not exists valor numeric;
