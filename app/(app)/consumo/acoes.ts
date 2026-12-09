@@ -1,6 +1,8 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
+import { enviarPushPerfis } from '@/lib/push'
 import { exigirUsuario, pode, type Usuario } from '@/lib/auth'
 import { bipar, desfazerMovimento, ProdutoNaoCadastrado, removerProduto, salvarProduto, type ResultadoBipe } from '@/lib/consumo'
 
@@ -16,6 +18,19 @@ export async function biparProduto(codigo: string, quantidade: number, repor: bo
   try {
     const bipe = await bipar(codigo, quantidade, repor, quem(usuario))
     revalidatePath('/consumo')
+    // Esta baixa fez o produto chegar no mínimo: avisa o abastecimento no celular (depois de responder, sem atrasar o bipe).
+    const antes = bipe.saldo - bipe.delta
+    const minimo = bipe.minimo
+    if (bipe.delta < 0 && minimo != null && bipe.saldo <= minimo && antes > minimo) {
+      after(() =>
+        enviarPushPerfis(['admin', 'abastecimento'], {
+          titulo: `${bipe.nome ?? 'Produto'} chegou no mínimo`,
+          corpo: `Ficou ${bipe.saldo.toLocaleString('pt-BR')} ${bipe.unidade ?? ''} (mínimo ${minimo.toLocaleString('pt-BR')}). Veja a lista de compras.`,
+          url: '/consumo/compras',
+          tag: `consumo-minimo-${bipe.material_id}`,
+        }).catch(() => {}),
+      )
+    }
     return { ok: true, bipe }
   } catch (erro) {
     return {

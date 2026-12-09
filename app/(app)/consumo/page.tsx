@@ -1,3 +1,4 @@
+import { FileSpreadsheet } from 'lucide-react'
 import { Cabecalho } from '@/components/ui'
 import { Consumo } from '@/components/consumo'
 import { exigirUsuario, pode } from '@/lib/auth'
@@ -15,6 +16,13 @@ export default async function PaginaConsumo() {
       <Cabecalho
         titulo="Consumo"
         sobre="Quartinho"
+        acoes={
+          pode.verGestao(usuario) ? (
+            <a href="/api/exportar-materiais?tipo=consumo" className="btn">
+              <FileSpreadsheet className="size-4" aria-hidden /> Excel
+            </a>
+          ) : undefined
+        }
         descricao="Sabão, papel, copo e outros de uso diário. Bipe o produto com o leitor de código de barras para dar baixa (cada bipada tira 1). O abastecimento cadastra, repõe e corrige; os outros só bipam. Toda baixa pode ser desfeita."
       />
       <Consumo

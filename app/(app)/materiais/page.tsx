@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { ImageOff, Plus } from 'lucide-react'
+import { FileSpreadsheet, ImageOff, ListChecks, Plus } from 'lucide-react'
 import { Busca, Cabecalho, Filtros, Paginacao, Selo, Vazio } from '@/components/ui'
 import { BaixarFotos } from '@/components/baixar-fotos'
 import { exigirUsuario, pode } from '@/lib/auth'
@@ -32,6 +32,14 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
         acoes={
           <>
             {admin && semFoto > 0 && <BaixarFotos pendentes={semFoto} />}
+            {pode.verGestao(usuario) && (
+              <a href="/api/exportar-materiais?tipo=catalogo" className="btn">
+                <FileSpreadsheet className="size-4" aria-hidden /> Excel
+              </a>
+            )}
+            <Link href="/materiais/fila" className="btn">
+              <ListChecks className="size-4" aria-hidden /> Identificar (fila)
+            </Link>
             <Link href="/materiais/novo" className="btn btn-primary">
               <Plus className="size-4" aria-hidden /> Novo material
             </Link>

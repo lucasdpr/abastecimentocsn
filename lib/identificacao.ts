@@ -174,3 +174,36 @@ export async function adicionarFoto(materialId: number, foto: Foto) {
   const temPrincipal = await queryOne<{ n: number }>('select count(*)::int as n from material_fotos where material_id = $1 and principal', [materialId])
   await query('insert into material_fotos (material_id, tipo, dados, principal) values ($1, $2, $3, $4)', [materialId, foto.tipo, foto.dados, !temPrincipal?.n])
 }
+
+export type ItemFila = {
+  id: number
+  nome: string | null
+  codigo_sap: string | null
+  onde_usa: string | null
+  observacao: string | null
+  lote: string | null
+  numero_no_lote: number | null
+  fotos: number[]
+}
+
+/**
+ * Próximo material da fila de identificação para esta pessoa: ainda sem resposta útil e que ela não respondeu.
+ * Anda em ordem de id a partir de "depois" e dá a volta no fim da fila.
+ */
+export async function proximoDaFila(por: string, depois = 0) {
+  await garantirMateriais()
+  const filtro = `from materiais m where m.status = 'pendente' and m.area <> 'quartinho'
+      and not exists (select 1 from material_identificacoes i where i.material_id = m.id and i.por = $1)`
+  const [{ faltam }] = await query<{ faltam: number }>(`select count(*)::int as faltam ${filtro}`, [por])
+  const proximo =
+    (await queryOne<{ id: number }>(`select m.id ${filtro} and m.id > $2 order by m.id limit 1`, [por, depois])) ??
+    (await queryOne<{ id: number }>(`select m.id ${filtro} order by m.id limit 1`, [por]))
+  if (!proximo) return { item: null, faltam }
+  const item = await queryOne<ItemFila>(
+    `select m.id, m.nome, m.codigo_sap, m.onde_usa, m.observacao, m.lote, m.numero_no_lote,
+            coalesce((select array_agg(f.id order by f.principal desc, f.id) from material_fotos f where f.material_id = m.id), '{}') as fotos
+       from materiais m where m.id = $1`,
+    [proximo.id],
+  )
+  return { item, faltam }
+}
