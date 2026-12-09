@@ -1,30 +1,48 @@
 import 'server-only'
 import { pool, query, queryOne } from '@/lib/db'
 import { garantirMateriais, normalizarCodigo } from '@/lib/materiais'
+import type { LinhaEstoque } from '@/lib/leitura-sap'
 
 /**
  * Saldo do SAP dentro do app: a pessoa sobe o relatório de estoque (Excel/CSV), o app guarda a foto mais recente
  * por código (sap_estoque) e copia o saldo para os materiais do catálogo com o mesmo código, para comparar com a contagem.
  */
 
-export type LinhaSap = { codigo: string; descricao: string | null; unidade: string | null; quantidade: number; deposito: string | null }
+export type LinhaSap = Pick<LinhaEstoque, 'codigo' | 'descricao' | 'unidade' | 'quantidade' | 'deposito'> & Partial<Pick<LinhaEstoque, 'preco' | 'valor'>>
 
 /** completo = o relatório é o estoque inteiro (o que não veio sai da foto); senão só atualiza os códigos que vieram. */
 export async function importarSaldoSap(linhas: LinhaSap[], completo: boolean, por: string, arquivo: string) {
   await garantirMateriais()
   // Soma por código (o relatório pode ter uma linha por depósito).
-  const porCodigo = new Map<string, { codigo: string; descricao: string | null; unidade: string | null; quantidade: number; depositos: Set<string> }>()
+  type Item = {
+    codigo: string
+    descricao: string | null
+    unidade: string | null
+    quantidade: number
+    valor: number | null
+    preco: number | null
+    depositos: Set<string>
+  }
+  const porCodigo = new Map<string, Item>()
   for (const l of linhas) {
     const codigo = normalizarCodigo(l.codigo)
     if (!codigo || !Number.isFinite(l.quantidade)) continue
-    const atual = porCodigo.get(codigo) ?? { codigo, descricao: null, unidade: null, quantidade: 0, depositos: new Set<string>() }
+    const atual = porCodigo.get(codigo) ?? { codigo, descricao: null, unidade: null, quantidade: 0, valor: null, preco: null, depositos: new Set<string>() }
     atual.quantidade += l.quantidade
+    // Valor: o da coluna "valor" do SAP; senão quantidade × preço médio.
+    const valorLinha = l.valor ?? (l.preco != null ? l.preco * l.quantidade : null)
+    if (valorLinha != null) atual.valor = (atual.valor ?? 0) + valorLinha
+    atual.preco ??= l.preco ?? null
     atual.descricao ??= l.descricao?.trim() || null
     atual.unidade ??= l.unidade?.trim() || null
     if (l.deposito?.trim()) atual.depositos.add(l.deposito.trim())
     porCodigo.set(codigo, atual)
   }
-  const itens = [...porCodigo.values()].map((i) => ({ ...i, depositos: [...i.depositos].join(', ') || null }))
+  const itens = [...porCodigo.values()].map((i) => ({
+    ...i,
+    preco: i.quantidade > 0 && i.valor != null ? i.valor / i.quantidade : i.preco,
+    depositos: [...i.depositos].join(', ') || null,
+  }))
   if (!itens.length) throw new Error('Nenhuma linha com código e quantidade.')
 
   const cliente = await pool().connect()
@@ -32,10 +50,11 @@ export async function importarSaldoSap(linhas: LinhaSap[], completo: boolean, po
     await cliente.query('begin')
     if (completo) await cliente.query('delete from sap_estoque')
     await cliente.query(
-      `insert into sap_estoque (codigo, descricao, unidade, quantidade, depositos, importado_em, importado_por, arquivo)
-       select codigo, descricao, unidade, quantidade, depositos, now(), $2, $3
-         from json_to_recordset($1::json) as x(codigo text, descricao text, unidade text, quantidade numeric, depositos text)
+      `insert into sap_estoque (codigo, descricao, unidade, quantidade, preco_medio, valor, depositos, importado_em, importado_por, arquivo)
+       select codigo, descricao, unidade, quantidade, preco, valor, depositos, now(), $2, $3
+         from json_to_recordset($1::json) as x(codigo text, descricao text, unidade text, quantidade numeric, preco numeric, valor numeric, depositos text)
        on conflict (codigo) do update set descricao = excluded.descricao, unidade = excluded.unidade, quantidade = excluded.quantidade,
+              preco_medio = coalesce(excluded.preco_medio, sap_estoque.preco_medio), valor = excluded.valor,
               depositos = excluded.depositos, importado_em = excluded.importado_em, importado_por = excluded.importado_por, arquivo = excluded.arquivo`,
       [JSON.stringify(itens), por, arquivo],
     )
@@ -69,6 +88,10 @@ export type ItemConferencia = {
   sap: string | null
   material_id: number | null
   cadastros: number
+  /** Preço médio do SAP (por unidade), quando o relatório trouxe. */
+  preco: string | null
+  /** Valor em R$ que importa no grupo: da diferença (diverge), do saldo do SAP (sem contagem/bate). */
+  valor_grupo?: number | null
 }
 
 /**
@@ -84,16 +107,17 @@ export async function conferenciaSap() {
          from materiais where ativo and codigo_sap is not null group by codigo_sap
      )
      select coalesce(c.codigo, s.codigo) as codigo, coalesce(c.nome, s.descricao) as nome, coalesce(s.unidade, c.unidade) as unidade,
-            c.contado, s.quantidade as sap, c.material_id, coalesce(c.cadastros, 0) as cadastros
+            c.contado, s.quantidade as sap, c.material_id, coalesce(c.cadastros, 0) as cadastros, s.preco_medio as preco
        from cat c full join sap_estoque s on s.codigo = c.codigo
       order by coalesce(c.nome, s.descricao) nulls last`,
   )
   const semCodigo = await queryOne<{ n: number }>(
     'select count(*)::int as n from materiais where ativo and codigo_sap is null and quantidade_contada is not null',
   )
-  const ultima = await queryOne<{ em: string | null; por: string | null; arquivo: string | null; codigos: number }>(
+  const ultima = await queryOne<{ em: string | null; por: string | null; arquivo: string | null; codigos: number; valor: string | null; com_preco: number }>(
     `select max(importado_em) as em, (array_agg(importado_por order by importado_em desc))[1] as por,
-            (array_agg(arquivo order by importado_em desc))[1] as arquivo, count(*)::int as codigos from sap_estoque`,
+            (array_agg(arquivo order by importado_em desc))[1] as arquivo, count(*)::int as codigos,
+            sum(coalesce(valor, quantidade * preco_medio)) as valor, count(*) filter (where preco_medio is not null)::int as com_preco from sap_estoque`,
   )
   const num = (v: string | null) => (v == null ? null : Number(v))
   const grupos = {
@@ -105,11 +129,18 @@ export async function conferenciaSap() {
   for (const i of itens) {
     const contado = num(i.contado)
     const sap = num(i.sap)
+    const preco = num(i.preco)
     if (sap == null) {
       if (contado != null) grupos.foraDoRelatorio.push(i)
-    } else if (contado == null) grupos.semContagem.push(i)
-    else if (contado === sap) grupos.bate.push(i)
-    else grupos.diverge.push(i)
+    } else if (contado == null) grupos.semContagem.push({ ...i, valor_grupo: preco == null ? null : sap * preco })
+    else if (contado === sap) grupos.bate.push({ ...i, valor_grupo: preco == null ? null : sap * preco })
+    else grupos.diverge.push({ ...i, valor_grupo: preco == null ? null : Math.abs(contado - sap) * preco })
   }
-  return { grupos, contadosSemCodigo: semCodigo?.n ?? 0, ultima: ultima?.codigos ? ultima : null }
+  // Diferenças e sem contagem: o que vale mais primeiro (recontar o caro antes).
+  const porValor = (a: ItemConferencia, b: ItemConferencia) => (b.valor_grupo ?? -1) - (a.valor_grupo ?? -1)
+  grupos.diverge.sort(porValor)
+  grupos.semContagem.sort(porValor)
+  const soma = (l: ItemConferencia[]) => (l.some((i) => i.valor_grupo != null) ? l.reduce((t, i) => t + (i.valor_grupo ?? 0), 0) : null)
+  const valores = { diverge: soma(grupos.diverge), semContagem: soma(grupos.semContagem), bate: soma(grupos.bate) }
+  return { grupos, valores, contadosSemCodigo: semCodigo?.n ?? 0, ultima: ultima?.codigos ? ultima : null }
 }
