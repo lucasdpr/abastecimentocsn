@@ -5,6 +5,8 @@ import { redirect } from 'next/navigation'
 import { exigirUsuario, pode, type Usuario } from '@/lib/auth'
 import { baixarFotosPendentes } from '@/lib/materiais'
 import { importarSaldoSap, type LinhaSap } from '@/lib/sap'
+import { aplicarLevantamento, conferirLevantamento, type Conferencia } from '@/lib/levantamento'
+import type { LinhaLevantamento } from '@/lib/leitura-levantamento'
 import {
   adicionarFoto,
   escolherResposta,
@@ -163,5 +165,34 @@ export async function importarSap(linhas: LinhaSap[], completo: boolean, arquivo
     return { ok: true, ...r }
   } catch (erro) {
     return { erro: mensagem(erro, 'Falha ao importar o relatório.') }
+  }
+}
+
+export type ResultadoLevantamento = {
+  erro?: string
+  conferencia?: Conferencia
+  gravado?: { mudancas: number; materiais: number; avisos: string[]; naoEncontrados: number }
+} | null
+
+/** Planilha de levantamento preenchida: confere (gravar = false) ou grava as mudanças. Só quem edita o estoque. */
+export async function enviarLevantamento(linhas: LinhaLevantamento[], gravar: boolean, arquivo: string): Promise<ResultadoLevantamento> {
+  const usuario = await exigirUsuario(pode.editar)
+  try {
+    if (!Array.isArray(linhas) || !linhas.length || linhas.length > 5000) return { erro: 'Planilha vazia ou grande demais.' }
+    const limpas = linhas
+      .filter((l) => Number.isInteger(l?.id) && l.id > 0)
+      .map((l) => ({
+        id: l.id,
+        codigo: l.codigo ? String(l.codigo).slice(0, 40) : null,
+        prateleira: l.prateleira ? String(l.prateleira).slice(0, 60) : null,
+        quantidade: typeof l.quantidade === 'number' && Number.isFinite(l.quantidade) && l.quantidade >= 0 ? l.quantidade : null,
+      }))
+    if (!gravar) return { conferencia: await conferirLevantamento(limpas) }
+    const gravado = await aplicarLevantamento(limpas, quem(usuario), String(arquivo).slice(0, 120))
+    revalidatePath('/materiais')
+    revalidatePath('/materiais/sap')
+    return { gravado }
+  } catch (erro) {
+    return { erro: mensagem(erro, 'Falha ao ler a planilha de levantamento.') }
   }
 }
