@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { enviarPushPerfis } from '@/lib/push'
 import { exigirUsuario, pode, type Usuario } from '@/lib/auth'
-import { bipar, desfazerMovimento, ProdutoNaoCadastrado, removerProduto, salvarProduto, type ResultadoBipe } from '@/lib/consumo'
+import { bipar, desfazerMovimento, ProdutoNaoCadastrado, removerProduto, salvarProduto, vincularCodigo, type ResultadoBipe } from '@/lib/consumo'
 
 const quem = (u: Usuario) => (u.matricula ? `${u.nome} (${u.matricula})` : u.nome)
 const mensagem = (erro: unknown, padrao: string) => (erro instanceof Error ? erro.message : padrao)
@@ -85,5 +85,17 @@ export async function salvarProdutoConsumo(_anterior: EstadoProduto, form: FormD
     return { ok: true }
   } catch (erro) {
     return { erro: mensagem(erro, 'Falha ao salvar.') }
+  }
+}
+
+/** Produto cadastrado sem código de barras: liga o código que acabou de ser bipado. Só quem edita o estoque. */
+export async function vincularCodigoProduto(id: number, codigo: string): Promise<{ ok: boolean; erro?: string; nome?: string | null }> {
+  await exigirUsuario(pode.editar)
+  try {
+    const nome = await vincularCodigo(Number(id), String(codigo ?? '').slice(0, 64))
+    revalidatePath('/consumo')
+    return { ok: true, nome }
+  } catch (erro) {
+    return { ok: false, erro: mensagem(erro, 'Falha ao vincular o código.') }
   }
 }

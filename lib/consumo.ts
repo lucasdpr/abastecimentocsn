@@ -203,3 +203,19 @@ export async function listaCompras() {
       order by nome nulls last, id`,
   )
 }
+
+/** Liga o código de barras bipado a um produto que foi cadastrado sem código (evita duplicar na primeira bipada). */
+export async function vincularCodigo(id: number, codigo: string) {
+  await garantirMateriais()
+  const c = codigo.trim()
+  if (!c) throw new Error('Código vazio.')
+  const outro = await queryOne<{ nome: string | null; id: number }>('select id, nome from materiais where codigo_barras = $1', [c])
+  if (outro) throw new Error(`Este código já é de "${outro.nome ?? `material ${outro.id}`}".`)
+  const r = await queryOne<{ nome: string | null }>(
+    `update materiais set codigo_barras = $2, atualizado_em = now()
+      where id = $1 and area = 'quartinho' and ativo and codigo_barras is null returning nome`,
+    [id, c],
+  )
+  if (!r) throw new Error('Produto não encontrado ou já tem código.')
+  return r.nome
+}
