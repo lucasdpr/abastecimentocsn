@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { ClipboardCheck, FileSpreadsheet, ImageOff, LayoutGrid, List, ListChecks, Plus, Scale } from 'lucide-react'
+import { ClipboardCheck, FileSpreadsheet, ImageOff, LayoutGrid, List, ListChecks, MapPin, Plus, Scale } from 'lucide-react'
 import { Busca, Cabecalho, Paginacao, Selo, Vazio } from '@/components/ui'
 import { BaixarFotos } from '@/components/baixar-fotos'
 import { SeletorFiltro } from '@/components/seletor-filtro'
@@ -117,6 +117,9 @@ export default async function PaginaMateriais({ searchParams }: { searchParams: 
           </Link>
           <Link href="/materiais/autodeclaracao" className="inline-flex items-center gap-1.5 text-ink-2 hover:text-ink">
             <ClipboardCheck className="size-4" aria-hidden /> Auto declaração
+          </Link>
+          <Link href="/materiais/levantamento" className="inline-flex items-center gap-1.5 text-ink-2 hover:text-ink">
+            <MapPin className="size-4" aria-hidden /> Levantamento (código e prateleira)
           </Link>
           <a href="/api/exportar-materiais?tipo=catalogo" className="inline-flex items-center gap-1.5 text-ink-2 hover:text-ink">
             <FileSpreadsheet className="size-4" aria-hidden /> Baixar Excel
