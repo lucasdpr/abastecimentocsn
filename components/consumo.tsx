@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useActionState, useEffect, useRef, useState, useTransition } from 'react'
-import { Camera, ImageOff, Link2, Minus, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, X } from 'lucide-react'
+import { Camera, ImageOff, Link2, Minus, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, Tag, X } from 'lucide-react'
 import { biparProduto, desfazerBipe, salvarProdutoConsumo, vincularCodigoProduto } from '@/app/(app)/consumo/acoes'
 import type { ResultadoBipe } from '@/lib/consumo'
 import { cn } from '@/lib/utils'
@@ -213,6 +213,11 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
         <Link href="/consumo/compras" className="btn">
           <ShoppingCart className="size-4" aria-hidden /> Lista de compras
         </Link>
+        {podeEditar && (
+          <Link href="/consumo/etiquetas" className="btn">
+            <Tag className="size-4" aria-hidden /> Imprimir etiquetas
+          </Link>
+        )}
       </div>
 
       {camera && (

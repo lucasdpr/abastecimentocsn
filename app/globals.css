@@ -267,4 +267,7 @@ p {
   .imprimir .card {
     box-shadow: none;
   }
+  .etiqueta {
+    break-inside: avoid;
+  }
 }
