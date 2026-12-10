@@ -13,6 +13,7 @@
   "dependencies": {
     "@vercel/analytics": "1.6.1",
     "@vercel/functions": "^3.9.9",
+    "barcode-detector": "3.2.5",
     "clsx": "^2.1.1",
     "exceljs": "^4.4.0",
     "geist": "^1.7.2",

@@ -2,8 +2,8 @@
 
 import Link from 'next/link'
 import { useActionState, useEffect, useRef, useState, useTransition } from 'react'
-import { Box, Camera, ImageOff, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, X } from 'lucide-react'
-import { biparProduto, desfazerBipe, salvarProdutoConsumo } from '@/app/(app)/consumo/acoes'
+import { Camera, ImageOff, Link2, Minus, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, X } from 'lucide-react'
+import { biparProduto, desfazerBipe, salvarProdutoConsumo, vincularCodigoProduto } from '@/app/(app)/consumo/acoes'
 import type { ResultadoBipe } from '@/lib/consumo'
 import { cn } from '@/lib/utils'
 
@@ -27,7 +27,7 @@ type Movimento = {
   em: string
   desfeito: boolean
 }
-type Ultimo = (ResultadoBipe & { desfeito?: boolean }) | { erro: string }
+type Ultimo = (ResultadoBipe & { desfeito?: boolean }) | { erro: string } | { aviso: string }
 
 const num = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
 const quando = new Intl.DateTimeFormat('pt-BR', {
@@ -65,7 +65,8 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
   const entrada = useRef<HTMLInputElement>(null)
   const [camera, setCamera] = useState(false)
   const [temCamera, setTemCamera] = useState(false)
-  useEffect(() => setTemCamera('BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia), [])
+  // Sem BarcodeDetector nativo (iPhone, PC), o leitor usa o ZXing em WebAssembly: basta ter câmera.
+  useEffect(() => setTemCamera(!!navigator.mediaDevices?.getUserMedia), [])
 
   // O leitor "digita" no campo que estiver com foco: mantém o foco no campo de bipe.
   useEffect(() => {
@@ -103,9 +104,33 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
   return (
     <div className="space-y-4">
       <div className={cn('card border-2 p-4', repor ? 'border-good' : 'border-accent')}>
+        {podeEditar && (
+          <div role="group" aria-label="O que a bipada faz" className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-surface-3 p-1">
+            {[
+              { valor: false, rotulo: 'Tirar', Icone: Minus, ativo: 'bg-accent text-white' },
+              { valor: true, rotulo: 'Repor', Icone: Plus, ativo: 'bg-good text-white' },
+            ].map(({ valor, rotulo, Icone, ativo }) => (
+              <button
+                key={rotulo}
+                type="button"
+                aria-pressed={repor === valor}
+                onClick={() => {
+                  setRepor(valor)
+                  setUltimo(null)
+                }}
+                className={cn(
+                  'inline-flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold tracking-wide uppercase transition-colors',
+                  repor === valor ? `${ativo} shadow-card` : 'text-ink-2 hover:text-ink',
+                )}
+              >
+                <Icone className="size-4" aria-hidden /> {rotulo}
+              </button>
+            ))}
+          </div>
+        )}
         <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">
           {repor ? <Plus className="size-4" aria-hidden /> : <ScanBarcode className="size-4" aria-hidden />}
-          {repor ? 'Repondo: cada bipada soma no estoque' : 'Bipe o produto para tirar'}
+          {repor ? 'Repondo: cada bipada SOMA no estoque' : 'Bipe o produto para TIRAR do estoque'}
         </p>
         <form
           className="flex flex-wrap gap-2"
@@ -125,22 +150,30 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
             inputMode="numeric"
             aria-label="Código do produto"
           />
-          <input
-            className="input w-24"
-            type="number"
-            min={1}
-            step={1}
-            value={qtd}
-            onChange={(e) => setQtd(Math.max(1, Number(e.target.value) || 1))}
-            aria-label="Quantidade de uma vez"
-            title="Quantas de uma vez"
-          />
-          <button className="btn btn-primary" disabled={ocupado}>
-            {repor ? 'Repor' : 'Tirar'}
+          <div className="flex items-center gap-1" title="Quantas de uma vez">
+            <button type="button" className="btn size-10 px-0" onClick={() => setQtd((q) => Math.max(1, q - 1))} aria-label="Uma a menos">
+              <Minus className="size-4" aria-hidden />
+            </button>
+            <input
+              className="input w-16 text-center text-lg font-semibold"
+              type="number"
+              min={1}
+              step={1}
+              value={qtd}
+              onChange={(e) => setQtd(Math.max(1, Number(e.target.value) || 1))}
+              aria-label="Quantidade de uma vez"
+            />
+            <button type="button" className="btn size-10 px-0" onClick={() => setQtd((q) => q + 1)} aria-label="Uma a mais">
+              <Plus className="size-4" aria-hidden />
+            </button>
+          </div>
+          <button className={cn('btn', repor ? 'border-transparent bg-good text-white hover:bg-good' : 'btn-primary')} disabled={ocupado}>
+            {repor ? `Repor ${qtd}` : `Tirar ${qtd}`}
           </button>
         </form>
         <div className="mt-3 min-h-7 text-sm" aria-live="polite">
           {ultimo && 'erro' in ultimo && <p className="font-medium text-crit-ink">{ultimo.erro}</p>}
+          {ultimo && 'aviso' in ultimo && <p className="font-medium text-good-ink">{ultimo.aviso}</p>}
           {ultimo && 'mov_id' in ultimo && (
             <div className="flex flex-wrap items-center gap-3">
               <span className={cn('font-bold', ultimo.delta < 0 ? 'text-crit-ink' : 'text-good-ink')}>
@@ -175,9 +208,6 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
             <button type="button" className="btn" onClick={() => setEditando({ unidade: 'un', saldo: 0 })}>
               <Plus className="size-4" aria-hidden /> Novo produto
             </button>
-            <button type="button" className={cn('btn', repor && 'border-good')} onClick={() => setRepor((r) => !r)}>
-              <Box className="size-4" aria-hidden /> {repor ? 'Parar de repor' : 'Repor estoque'}
-            </button>
           </>
         )}
         <Link href="/consumo/compras" className="btn">
@@ -195,7 +225,18 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
         />
       )}
 
-      {editando && <FormProduto key={editando.id ?? `novo-${editando.codigo_barras ?? ''}`} produto={editando} fechar={() => setEditando(null)} />}
+      {editando && (
+        <FormProduto
+          key={editando.id ?? `novo-${editando.codigo_barras ?? ''}`}
+          produto={editando}
+          semCodigo={produtos.filter((p) => !p.codigo_barras)}
+          fechar={() => setEditando(null)}
+          vinculado={(nome) => {
+            setEditando(null)
+            setUltimo({ aviso: `Código ligado a "${nome ?? 'produto'}". Bipe de novo para ${repor ? 'repor' : 'tirar'}.` })
+          }}
+        />
+      )}
 
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line px-4 py-3.5 md:px-5">
@@ -284,9 +325,23 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
   )
 }
 
-function FormProduto({ produto, fechar }: { produto: Partial<Produto>; fechar: () => void }) {
+function FormProduto({
+  produto,
+  semCodigo,
+  fechar,
+  vinculado,
+}: {
+  produto: Partial<Produto>
+  semCodigo: Produto[]
+  fechar: () => void
+  vinculado: (nome: string | null | undefined) => void
+}) {
   const [estado, acao, salvando] = useActionState(salvarProdutoConsumo, null)
   const novo = !produto.id
+  const [alvo, setAlvo] = useState('')
+  const [erroVinculo, setErroVinculo] = useState<string | null>(null)
+  const [vinculando, iniciarVinculo] = useTransition()
+  const codigoBipado = novo ? produto.codigo_barras : null
   useEffect(() => {
     if (estado?.ok) fechar()
   }, [estado, fechar])
@@ -299,6 +354,40 @@ function FormProduto({ produto, fechar }: { produto: Partial<Produto>; fechar: (
           <X className="size-4" aria-hidden />
         </button>
       </div>
+      {codigoBipado && semCodigo.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-accent/30 bg-surface-2 p-3">
+          <p className="text-sm text-ink">
+            O código <b className="codigo">{codigoBipado}</b> não está cadastrado. Se for um produto que já está na lista sem código, ligue o código a ele em
+            vez de cadastrar de novo:
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <select className="input min-w-0 flex-1" value={alvo} onChange={(e) => setAlvo(e.target.value)} aria-label="Produto sem código">
+              <option value="">Escolha o produto…</option>
+              {semCodigo.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.nome} ({num(p.saldo)} {p.unidade})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn"
+              disabled={!alvo || vinculando}
+              onClick={() =>
+                iniciarVinculo(async () => {
+                  const r = await vincularCodigoProduto(Number(alvo), codigoBipado)
+                  if (r.ok) vinculado(r.nome)
+                  else setErroVinculo(r.erro ?? 'Falha ao ligar o código.')
+                })
+              }
+            >
+              <Link2 className="size-4" aria-hidden /> {vinculando ? 'Ligando…' : 'Ligar código'}
+            </button>
+          </div>
+          {erroVinculo && <p className="text-sm text-crit-ink">{erroVinculo}</p>}
+          <p className="text-xs text-muted">Ou preencha abaixo para cadastrar um produto novo.</p>
+        </div>
+      )}
       {produto.id && <input type="hidden" name="id" value={produto.id} />}
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
@@ -391,7 +480,30 @@ export function BotaoImprimir() {
 type Detector = { detect: (fonte: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> }
 type ClasseDetector = { new (opcoes?: { formats: string[] }): Detector; getSupportedFormats?: () => Promise<string[]> }
 
-/** Lê código de barras pela câmera traseira (BarcodeDetector do navegador: Chrome/Android; o iPhone ainda não tem). */
+const FORMATOS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code']
+
+/**
+ * Detector de código de barras: o do navegador quando existe (Chrome no Android) e, senão (iPhone, PC),
+ * o ZXing em WebAssembly servido pelo próprio app (public/zxing), sem depender de CDN na rede da empresa.
+ */
+async function criarDetector(): Promise<Detector> {
+  const nativo = (window as unknown as { BarcodeDetector?: ClasseDetector }).BarcodeDetector
+  if (nativo) {
+    const suportados = (await nativo.getSupportedFormats?.()) ?? FORMATOS
+    const formatos = FORMATOS.filter((f) => suportados.includes(f))
+    if (formatos.length) return new nativo({ formats: formatos })
+  }
+  const { BarcodeDetector, prepareZXingModule, ZXING_WASM_VERSION } = await import('barcode-detector/ponyfill')
+  await prepareZXingModule({
+    overrides: {
+      locateFile: (caminho: string, prefixo: string) => (caminho.endsWith('.wasm') ? `/zxing/zxing_reader-${ZXING_WASM_VERSION}.wasm` : prefixo + caminho),
+    },
+    fireImmediately: true,
+  })
+  return new BarcodeDetector({ formats: FORMATOS as never })
+}
+
+/** Lê código de barras pela câmera traseira. */
 function LeitorCamera({ aoLer, fechar }: { aoLer: (codigo: string) => void; fechar: () => void }) {
   const video = useRef<HTMLVideoElement>(null)
   const [erro, setErro] = useState<string | null>(null)
@@ -406,10 +518,7 @@ function LeitorCamera({ aoLer, fechar }: { aoLer: (codigo: string) => void; fech
     let ativo = true
     ;(async () => {
       try {
-        const Classe = (window as unknown as { BarcodeDetector: ClasseDetector }).BarcodeDetector
-        const desejados = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code']
-        const suportados = (await Classe.getSupportedFormats?.()) ?? desejados
-        const detector = new Classe({ formats: desejados.filter((f) => suportados.includes(f)) })
+        const detector = await criarDetector()
         fluxo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
         if (!ativo || !video.current) return
         video.current.srcObject = fluxo

@@ -366,7 +366,7 @@ create table if not exists materiais (
   nome text,
   unidade text,
   onde_usa text,
-  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho')),
+  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho', 'sobressalentes')),
   status text not null default 'pendente' check (status in ('pendente', 'respondido', 'confirmado')),
   nao_sei boolean not null default false,
   quantidade_contada numeric,

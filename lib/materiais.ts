@@ -14,7 +14,7 @@ create table if not exists materiais (
   nome text,
   unidade text,
   onde_usa text,
-  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho')),
+  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho', 'sobressalentes')),
   status text not null default 'pendente' check (status in ('pendente', 'respondido', 'confirmado')),
   nao_sei boolean not null default false,
   quantidade_contada numeric,
@@ -167,6 +167,12 @@ export function garantirMateriais() {
       alter table materiais add column if not exists tipo_evento text;
       alter table materiais add column if not exists motivo_devolucao text;
       alter table materiais add column if not exists localizacao text;
+      do $$ begin
+        if exists (select 1 from pg_constraint where conname = 'materiais_area_check' and pg_get_constraintdef(oid) not like '%sobressalentes%') then
+          alter table materiais drop constraint materiais_area_check;
+          alter table materiais add constraint materiais_area_check check (area in ('oficina', 'inventario', 'quartinho', 'sobressalentes'));
+        end if;
+      end $$;
       ${SCHEMA_MATERIAIS.slice(SCHEMA_MATERIAIS.indexOf('create table if not exists sap_estoque'), SCHEMA_MATERIAIS.indexOf('create table if not exists sap_reservas'))}
       alter table sap_estoque add column if not exists preco_medio numeric;
       alter table sap_estoque add column if not exists valor numeric;
@@ -191,7 +197,13 @@ export const STATUS_MATERIAL = {
   confirmado: 'Identificado',
 } as const
 export type StatusMaterial = keyof typeof STATUS_MATERIAL
-export const AREAS_MATERIAL = { oficina: 'Oficina', inventario: 'Inventário GMLC', quartinho: 'Quartinho' } as const
+// quartinho = consumo de limpeza e escritório (bipe, saldo, lista de compras); sobressalentes = quarto de sobressalentes (catálogo normal).
+export const AREAS_MATERIAL = {
+  oficina: 'Oficina',
+  inventario: 'Inventário GMLC',
+  sobressalentes: 'Quarto de sobressalentes',
+  quartinho: 'Consumo (limpeza e escritório)',
+} as const
 export type AreaMaterial = keyof typeof AREAS_MATERIAL
 
 export type OrdemMateriais = 'nome' | 'local' | 'fila'

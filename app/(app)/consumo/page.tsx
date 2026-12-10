@@ -15,7 +15,7 @@ export default async function PaginaConsumo() {
     <>
       <Cabecalho
         titulo="Consumo"
-        sobre="Quartinho"
+        sobre="Limpeza e escritório"
         acoes={
           pode.verGestao(usuario) ? (
             <a href="/api/exportar-materiais?tipo=consumo" className="btn">
@@ -23,7 +23,7 @@ export default async function PaginaConsumo() {
             </a>
           ) : undefined
         }
-        descricao="Sabão, papel, copo e outros de uso diário. Bipe o produto com o leitor de código de barras para dar baixa (cada bipada tira 1). O abastecimento cadastra, repõe e corrige; os outros só bipam. Toda baixa pode ser desfeita."
+        descricao="Limpeza, escritório e outros de uso diário. Bipe com o leitor ou pela câmera: em TIRAR a bipada baixa do estoque, em REPOR soma. O abastecimento cadastra, repõe e corrige; os outros só tiram. Toda bipada pode ser desfeita."
       />
       <Consumo
         produtos={produtos.map((p) => ({
