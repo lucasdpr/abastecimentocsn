@@ -194,7 +194,17 @@ export type StatusMaterial = keyof typeof STATUS_MATERIAL
 export const AREAS_MATERIAL = { oficina: 'Oficina', inventario: 'Inventário GMLC', quartinho: 'Quartinho' } as const
 export type AreaMaterial = keyof typeof AREAS_MATERIAL
 
-export type FiltroMateriais = { busca?: string; status?: string; area?: string; falta?: string; pagina?: number }
+export type OrdemMateriais = 'nome' | 'local' | 'fila'
+
+// Prateleira em ordem natural (A2 antes de A10); sem prateleira vai para o fim.
+const ORDEM_SQL: Record<OrdemMateriais, string> = {
+  nome: 'm.nome nulls last, m.codigo_sap nulls last, m.id',
+  local:
+    "m.localizacao is null, substring(m.localizacao from '^[^0-9]*'), substring(m.localizacao from '[0-9]+')::int nulls last, m.localizacao, m.nome nulls last, m.id",
+  fila: "(m.status = 'confirmado'), m.numero_no_lote nulls last, m.id",
+}
+
+export type FiltroMateriais = { busca?: string; status?: string; area?: string; falta?: string; pagina?: number; porPagina?: number; ordem?: OrdemMateriais }
 export type LinhaMaterial = {
   id: number
   codigo_sap: string | null
@@ -205,6 +215,8 @@ export type LinhaMaterial = {
   nao_sei: boolean
   quantidade_contada: string | null
   localizacao: string | null
+  saldo_sap: string | null
+  onde_usa: string | null
   foto_id: number | null
   n_respostas: number
   divergente: boolean
@@ -213,10 +225,10 @@ export type LinhaMaterial = {
 
 const POR_PAGINA = 24
 
-export async function listarMateriais({ busca, status, area, falta, pagina = 1 }: FiltroMateriais) {
+export async function listarMateriais({ busca, status, area, falta, pagina = 1, porPagina = POR_PAGINA, ordem = 'fila' }: FiltroMateriais) {
   await garantirMateriais()
   const params: unknown[] = []
-  const where: string[] = []
+  const where: string[] = ['m.ativo']
   if (status && status in STATUS_MATERIAL) {
     params.push(status)
     where.push(`m.status = $${params.length}`)
@@ -235,26 +247,32 @@ export async function listarMateriais({ busca, status, area, falta, pagina = 1 }
     where.push(`(m.nome ilike $${i} or m.codigo_sap ilike $${i} or m.onde_usa ilike $${i} or m.observacao ilike $${i} or m.localizacao ilike $${i})`)
   }
   const sqlWhere = where.length ? `where ${where.join(' and ')}` : ''
-  const [linhas, total, contagem] = await Promise.all([
+  const [linhas, total, contagem, resumo] = await Promise.all([
     query<LinhaMaterial>(
-      `select m.id, m.codigo_sap, m.nome, m.unidade, m.area, m.status, m.nao_sei, m.quantidade_contada, m.localizacao,
+      `select m.id, m.codigo_sap, m.nome, m.unidade, m.area, m.status, m.nao_sei, m.quantidade_contada, m.localizacao, m.saldo_sap, m.onde_usa,
               (select f.id from material_fotos f where f.material_id = m.id order by f.principal desc, f.id limit 1) as foto_id,
               (select count(*)::int from material_identificacoes i where i.material_id = m.id) as n_respostas,
               (select count(distinct lower(i.codigo_sap)) > 1 from material_identificacoes i
                 where i.material_id = m.id and coalesce(i.codigo_sap, '') <> '') as divergente,
               (m.codigo_sap is not null and exists (select 1 from materiais o where o.codigo_sap = m.codigo_sap and o.id <> m.id)) as codigo_repetido
          from materiais m ${sqlWhere}
-        order by (m.status = 'confirmado'), m.numero_no_lote nulls last, m.id
-        limit ${POR_PAGINA} offset ${(Math.max(1, pagina) - 1) * POR_PAGINA}`,
+        order by ${ORDEM_SQL[ordem] ?? ORDEM_SQL.fila}
+        limit ${porPagina} offset ${(Math.max(1, pagina) - 1) * porPagina}`,
       params,
     ),
     queryOne<{ total: number }>(`select count(*)::int as total from materiais m ${sqlWhere}`, params),
-    query<{ status: StatusMaterial; n: number }>('select status, count(*)::int as n from materiais group by 1'),
+    query<{ status: StatusMaterial; n: number }>('select status, count(*)::int as n from materiais where ativo group by 1'),
+    queryOne<{ sem_codigo: number; sem_foto: number; total: number }>(
+      `select count(*)::int as total, count(*) filter (where codigo_sap is null and quantidade_contada is not null)::int as sem_codigo,
+              count(*) filter (where not exists (select 1 from material_fotos f where f.material_id = m.id))::int as sem_foto
+         from materiais m where ativo`,
+    ),
   ])
   return {
     linhas,
     total: total?.total ?? 0,
-    porPagina: POR_PAGINA,
+    porPagina,
+    resumo: { total: resumo?.total ?? 0, semCodigo: resumo?.sem_codigo ?? 0, semFoto: resumo?.sem_foto ?? 0 },
     contagem: Object.fromEntries(contagem.map((c) => [c.status, c.n])) as Partial<Record<StatusMaterial, number>>,
   }
 }
