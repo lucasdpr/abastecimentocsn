@@ -207,7 +207,7 @@ export type ItemFila = {
  */
 export async function proximoDaFila(por: string, depois = 0) {
   await garantirMateriais()
-  const filtro = `from materiais m where m.status = 'pendente' and m.area <> 'quartinho'
+  const filtro = `from materiais m where m.status = 'pendente' and m.area not in ('quartinho', 'jato')
       and not exists (select 1 from material_identificacoes i where i.material_id = m.id and i.por = $1)`
   const [{ faltam }] = await query<{ faltam: number }>(`select count(*)::int as faltam ${filtro}`, [por])
   const proximo =

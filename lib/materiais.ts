@@ -14,7 +14,7 @@ create table if not exists materiais (
   nome text,
   unidade text,
   onde_usa text,
-  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho', 'sobressalentes')),
+  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho', 'sobressalentes', 'jato')),
   status text not null default 'pendente' check (status in ('pendente', 'respondido', 'confirmado')),
   nao_sei boolean not null default false,
   quantidade_contada numeric,
@@ -82,9 +82,16 @@ create table if not exists material_movimentos (
   tipo text not null check (tipo in ('baixa', 'reposicao', 'ajuste')),
   por text not null,
   em timestamptz not null default now(),
-  desfeito boolean not null default false
+  desfeito boolean not null default false,
+  -- Quem pegou ou trouxe o material no balcão (pode não ser quem está logado registrando).
+  matricula text,
+  pessoa text,
+  gerencia text,
+  -- Itens bipados juntos numa mesma retirada/reposição.
+  lote text
 );
 create index if not exists material_movimentos_material_idx on material_movimentos (material_id, em desc);
+create index if not exists material_movimentos_em_idx on material_movimentos (em desc);
 -- Foto mais recente do estoque no SAP (relatório importado no app), por código de material.
 create table if not exists sap_estoque (
   codigo text primary key,
@@ -168,15 +175,20 @@ export function garantirMateriais() {
       alter table materiais add column if not exists motivo_devolucao text;
       alter table materiais add column if not exists localizacao text;
       do $$ begin
-        if exists (select 1 from pg_constraint where conname = 'materiais_area_check' and pg_get_constraintdef(oid) not like '%sobressalentes%') then
+        if exists (select 1 from pg_constraint where conname = 'materiais_area_check' and pg_get_constraintdef(oid) not like '%jato%') then
           alter table materiais drop constraint materiais_area_check;
-          alter table materiais add constraint materiais_area_check check (area in ('oficina', 'inventario', 'quartinho', 'sobressalentes'));
+          alter table materiais add constraint materiais_area_check check (area in ('oficina', 'inventario', 'quartinho', 'sobressalentes', 'jato'));
         end if;
       end $$;
       ${SCHEMA_MATERIAIS.slice(SCHEMA_MATERIAIS.indexOf('create table if not exists sap_estoque'), SCHEMA_MATERIAIS.indexOf('create table if not exists sap_reservas'))}
       alter table sap_estoque add column if not exists preco_medio numeric;
       alter table sap_estoque add column if not exists valor numeric;
-      ${SCHEMA_MATERIAIS.slice(SCHEMA_MATERIAIS.indexOf('create table if not exists material_movimentos'))}`)
+      ${SCHEMA_MATERIAIS.slice(SCHEMA_MATERIAIS.indexOf('create table if not exists material_movimentos'))}
+      alter table material_movimentos add column if not exists matricula text;
+      alter table material_movimentos add column if not exists pessoa text;
+      alter table material_movimentos add column if not exists gerencia text;
+      alter table material_movimentos add column if not exists lote text;
+      create index if not exists material_movimentos_em_idx on material_movimentos (em desc);`)
   })().catch((erro) => {
     pronto = null
     throw erro
@@ -202,7 +214,8 @@ export const AREAS_MATERIAL = {
   oficina: 'Oficina',
   inventario: 'Inventário GMLC',
   sobressalentes: 'Quarto de sobressalentes',
-  quartinho: 'Consumo (limpeza e escritório)',
+  quartinho: 'Consumo: quartinho (limpeza e escritório)',
+  jato: 'Consumo: material do jato',
 } as const
 export type AreaMaterial = keyof typeof AREAS_MATERIAL
 
@@ -248,7 +261,7 @@ export async function listarMateriais({ busca, status, area, falta, pagina = 1, 
   if (area && area in AREAS_MATERIAL) {
     params.push(area)
     where.push(`m.area = $${params.length}`)
-  }
+  } else where.push(`m.area not in ('quartinho', 'jato')`) // consumo (quartinho e jato) tem tela própria
   // falta=foto: sem nenhuma foto; falta=codigo: contado mas ainda sem código SAP.
   if (falta === 'foto') where.push('not exists (select 1 from material_fotos f where f.material_id = m.id)')
   if (falta === 'codigo') where.push('m.codigo_sap is null and m.quantidade_contada is not null')
@@ -273,11 +286,13 @@ export async function listarMateriais({ busca, status, area, falta, pagina = 1, 
       params,
     ),
     queryOne<{ total: number }>(`select count(*)::int as total from materiais m ${sqlWhere}`, params),
-    query<{ status: StatusMaterial; n: number }>('select status, count(*)::int as n from materiais where ativo group by 1'),
+    query<{ status: StatusMaterial; n: number }>(
+      "select status, count(*)::int as n from materiais where ativo and area not in ('quartinho', 'jato') group by 1",
+    ),
     queryOne<{ sem_codigo: number; sem_foto: number; total: number }>(
       `select count(*)::int as total, count(*) filter (where codigo_sap is null and quantidade_contada is not null)::int as sem_codigo,
               count(*) filter (where not exists (select 1 from material_fotos f where f.material_id = m.id))::int as sem_foto
-         from materiais m where ativo`,
+         from materiais m where ativo and area not in ('quartinho', 'jato')`,
     ),
   ])
   return {

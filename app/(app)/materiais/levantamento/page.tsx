@@ -16,7 +16,7 @@ export default async function PaginaLevantamento() {
     `select count(*)::int as total, count(*) filter (where codigo_sap is null)::int as sem_codigo,
             count(*) filter (where localizacao is null)::int as sem_prateleira,
             count(*) filter (where codigo_sap is null or localizacao is null)::int as faltam
-       from materiais where ativo and area <> 'quartinho'`,
+       from materiais where ativo and area not in ('quartinho', 'jato')`,
   )
 
   return (
