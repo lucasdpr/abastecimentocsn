@@ -159,7 +159,7 @@ export default async function PaginaHistorico({ searchParams }: { searchParams: 
                     <td className="whitespace-nowrap">{m.gerencia ?? '—'}</td>
                     <td className="text-right">{numero(Number(m.saldo))}</td>
                     <td className="text-xs text-ink-2">{m.por}</td>
-                    <td>{!m.desfeito && m.tipo !== 'ajuste' && (podeTodos || m.por === eu) && <DesfazerMovimento id={m.id} />}</td>
+                    <td>{!m.desfeito && (podeTodos || (m.por === eu && m.tipo !== 'ajuste')) && <DesfazerMovimento id={m.id} />}</td>
                   </tr>
                 )
               })}
