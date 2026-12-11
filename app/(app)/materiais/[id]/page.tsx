@@ -21,7 +21,7 @@ function Campo({ rotulo, valor }: { rotulo: string; valor: React.ReactNode }) {
 }
 
 export default async function PaginaMaterial({ params }: { params: Promise<{ id: string }> }) {
-  const usuario = await exigirUsuario()
+  const usuario = await exigirUsuario(pode.verTudo)
   const editor = pode.editar(usuario)
   const { id } = await params
   const idNumero = Number(id)

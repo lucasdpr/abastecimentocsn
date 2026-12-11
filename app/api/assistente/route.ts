@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { usuarioAtual } from '@/lib/auth'
+import { pode, usuarioAtual } from '@/lib/auth'
 import { responder, type Mensagem } from '@/lib/ia'
 
 export const maxDuration = 60
@@ -7,6 +7,7 @@ export const maxDuration = 60
 export async function POST(request: Request) {
   const usuario = await usuarioAtual()
   if (!usuario) return NextResponse.json({ erro: 'Faça login.' }, { status: 401 })
+  if (!pode.verTudo(usuario)) return NextResponse.json({ erro: 'Sem permissão.' }, { status: 403 })
   try {
     const corpo = (await request.json()) as { mensagens?: Mensagem[] }
     const mensagens = (Array.isArray(corpo.mensagens) ? corpo.mensagens : [])

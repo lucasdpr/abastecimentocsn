@@ -72,7 +72,7 @@ function Avisos({ m }: { m: LinhaMaterial }) {
 const COLUNAS = 'md:grid-cols-[48px_minmax(0,1fr)_100px_110px_80px_200px]'
 
 export default async function PaginaMateriais({ searchParams }: { searchParams: Promise<Params> }) {
-  const usuario = await exigirUsuario()
+  const usuario = await exigirUsuario(pode.verTudo)
   const sp = await searchParams
   const pagina = Math.max(1, Number(sp.pagina) || 1)
   const admin = pode.administrar(usuario)

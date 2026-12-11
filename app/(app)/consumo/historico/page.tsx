@@ -3,7 +3,7 @@ import { ArrowLeft, FileSpreadsheet } from 'lucide-react'
 import { AbasEstoque } from '@/components/abas-estoque'
 import { Cabecalho, Paginacao, Vazio } from '@/components/ui'
 import { DesfazerMovimento } from '@/components/consumo-historico'
-import { exigirUsuario, pode } from '@/lib/auth'
+import { estoqueFixo, exigirUsuario, pode } from '@/lib/auth'
 import { historicoConsumo } from '@/lib/consumo'
 import { comEstoque, DESCRICAO_ESTOQUE, estoqueDe } from '@/lib/estoques'
 import { numero } from '@/lib/formato'
@@ -27,7 +27,8 @@ export default async function PaginaHistorico({ searchParams }: { searchParams: 
   const usuario = await exigirUsuario()
   const sp = await searchParams
   const pagina = Math.max(1, Number(sp.pagina) || 1)
-  const estoque = estoqueDe(sp.estoque)
+  const fixo = estoqueFixo(usuario)
+  const estoque = fixo ?? estoqueDe(sp.estoque)
   const { linhas, total, porPagina, tirado, reposto } = await historicoConsumo({ ...sp, estoque, pagina })
   const filtros = { de: sp.de, ate: sp.ate, busca: sp.busca, pessoa: sp.pessoa, gerencia: sp.gerencia, tipo: sp.tipo }
   const parametros = {
@@ -41,7 +42,7 @@ export default async function PaginaHistorico({ searchParams }: { searchParams: 
   }
   const filtrando = Object.values(filtros).some(Boolean)
   const eu = usuario.matricula ? `${usuario.nome} (${usuario.matricula})` : usuario.nome
-  const podeTodos = pode.editar(usuario)
+  const podeTodos = pode.gerirConsumo(usuario, estoque)
   const { tipo: mov, ...outros } = parametros
   const excel = new URLSearchParams(Object.entries({ tipo: 'consumo', mov, ...outros }).filter(([, v]) => v) as [string, string][])
 
@@ -55,7 +56,7 @@ export default async function PaginaHistorico({ searchParams }: { searchParams: 
         titulo="Histórico"
         descricao="Quem retirou ou trouxe o quê, quando e quem registrou. Filtre por período, produto, pessoa ou gerência."
         acoes={
-          pode.verGestao(usuario) ? (
+          pode.verGestao(usuario) || fixo ? (
             <a href={`/api/exportar-materiais?${excel}`} className="btn">
               <FileSpreadsheet className="size-4" aria-hidden /> Excel
             </a>
@@ -63,7 +64,7 @@ export default async function PaginaHistorico({ searchParams }: { searchParams: 
         }
       />
 
-      <AbasEstoque caminho="/consumo/historico" atual={estoque} />
+      {!fixo && <AbasEstoque caminho="/consumo/historico" atual={estoque} />}
       <form className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[repeat(3,1fr)_auto]" role="search">
         {estoque !== 'quartinho' && <input type="hidden" name="estoque" value={estoque} />}
         <label className="text-xs text-muted">

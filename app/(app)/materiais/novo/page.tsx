@@ -8,7 +8,7 @@ import { AREAS_MATERIAL } from '@/lib/materiais'
 export const metadata = { title: 'Novo material' }
 
 export default async function PaginaNovoMaterial() {
-  const usuario = await exigirUsuario()
+  const usuario = await exigirUsuario(pode.verTudo)
   const editor = pode.editar(usuario)
 
   return (

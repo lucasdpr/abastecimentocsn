@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { enviarPushPerfis } from '@/lib/push'
-import { exigirUsuario, pode, type Usuario } from '@/lib/auth'
+import { estoqueFixo, exigirUsuario, pode, type Usuario } from '@/lib/auth'
 import {
   buscarPessoa,
   desfazerLote,
@@ -26,7 +26,8 @@ export type RespostaLote = { ok: true; lote: string; itens: ResultadoMovimento[]
 /** Grava a retirada (ou reposição) com os itens bipados e quem pegou/trouxe. Todo logado tira; repor é de quem edita o estoque. */
 export async function confirmarLote(itens: Array<{ id: number; quantidade: number }>, repor: boolean, pessoa: Pessoa): Promise<RespostaLote> {
   const usuario = await exigirUsuario()
-  if (repor && !pode.editar(usuario)) return { ok: false, erro: 'Só o abastecimento repõe estoque.' }
+  const restrito = estoqueFixo(usuario)
+  if (repor && !pode.editar(usuario) && !restrito) return { ok: false, erro: 'Só o abastecimento repõe estoque.' }
   try {
     if (!Array.isArray(itens) || itens.length > 200) return { ok: false, erro: 'Lista de itens inválida.' }
     const p = {
@@ -39,6 +40,7 @@ export async function confirmarLote(itens: Array<{ id: number; quantidade: numbe
       repor,
       p,
       quem(usuario),
+      restrito,
     )
     revalidatePath('/consumo')
     revalidatePath('/consumo/historico')
@@ -77,7 +79,8 @@ export async function pessoaDaMatricula(matricula: string) {
 export async function desfazerRetirada(lote: string): Promise<{ ok: boolean; erro?: string }> {
   const usuario = await exigirUsuario()
   try {
-    await desfazerLote(String(lote), quem(usuario), pode.editar(usuario))
+    const restrito = estoqueFixo(usuario)
+    await desfazerLote(String(lote), quem(usuario), pode.editar(usuario) || !!restrito, restrito)
     revalidatePath('/consumo')
     revalidatePath('/consumo/historico')
     return { ok: true }
@@ -89,7 +92,8 @@ export async function desfazerRetirada(lote: string): Promise<{ ok: boolean; err
 export async function desfazerBipe(movimentoId: number): Promise<{ ok: boolean; erro?: string }> {
   const usuario = await exigirUsuario()
   try {
-    await desfazerMovimento(movimentoId, quem(usuario), pode.editar(usuario))
+    const restrito = estoqueFixo(usuario)
+    await desfazerMovimento(movimentoId, quem(usuario), pode.editar(usuario) || !!restrito, restrito)
     revalidatePath('/consumo')
     revalidatePath('/consumo/historico')
     return { ok: true }
@@ -108,11 +112,12 @@ function numeroOuNulo(v: FormDataEntryValue | null) {
 }
 
 export async function salvarProdutoConsumo(_anterior: EstadoProduto, form: FormData): Promise<EstadoProduto> {
-  const usuario = await exigirUsuario(pode.editar)
+  const usuario = await exigirUsuario((u) => pode.editar(u) || !!estoqueFixo(u))
+  const restrito = estoqueFixo(usuario)
   try {
     const id = Number(form.get('id')) || undefined
     if (form.get('remover') === '1' && id) {
-      await removerProduto(id)
+      await removerProduto(id, restrito)
     } else {
       await salvarProduto(
         {
@@ -126,6 +131,7 @@ export async function salvarProdutoConsumo(_anterior: EstadoProduto, form: FormD
           estoque: estoqueDe(String(form.get('estoque') ?? '')),
         },
         quem(usuario),
+        restrito,
       )
     }
     revalidatePath('/consumo')
@@ -137,9 +143,9 @@ export async function salvarProdutoConsumo(_anterior: EstadoProduto, form: FormD
 
 /** Produto cadastrado sem código de barras: liga o código que acabou de ser bipado. Só quem edita o estoque. */
 export async function vincularCodigoProduto(id: number, codigo: string): Promise<{ ok: boolean; erro?: string; nome?: string | null }> {
-  await exigirUsuario(pode.editar)
+  const usuario = await exigirUsuario((u) => pode.editar(u) || !!estoqueFixo(u))
   try {
-    const nome = await vincularCodigo(Number(id), String(codigo ?? '').slice(0, 64))
+    const nome = await vincularCodigo(Number(id), String(codigo ?? '').slice(0, 64), estoqueFixo(usuario))
     revalidatePath('/consumo')
     return { ok: true, nome }
   } catch (erro) {

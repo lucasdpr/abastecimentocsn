@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { SeloParada, SeloSituacao, StatusSap } from '@/components/selos'
 import { SeletorFiltro } from '@/components/seletor-filtro'
 import { Busca, Cabecalho, Filtros, Paginacao, Vazio } from '@/components/ui'
-import { exigirUsuario } from '@/lib/auth'
+import { exigirUsuario, pode } from '@/lib/auth'
 import { gruposPlanejamento, listarOrdens, responsaveisGrupos } from '@/lib/consultas'
 import { data, dataHora, moeda, nomeCurto, numero } from '@/lib/formato'
 
@@ -12,7 +12,7 @@ export const metadata = { title: 'Ordens' }
 type Params = { busca?: string; filtro?: string; grupo?: string; dias?: string; pagina?: string }
 
 export default async function PaginaOrdens({ searchParams }: { searchParams: Promise<Params> }) {
-  await exigirUsuario()
+  await exigirUsuario(pode.verTudo)
   const sp = await searchParams
   const pagina = Math.max(1, Number(sp.pagina) || 1)
   const recentes = sp.filtro === 'recentes'

@@ -67,6 +67,7 @@ export function FormUsuario({ usuario }: { usuario?: Usuario }) {
         <option value="abastecimento">Abastecimento (edita)</option>
         <option value="gerencia">Visualizador (vê tudo, sem editar)</option>
         <option value="consulta">Técnico (ordens + IA)</option>
+        <option value="quartinho">Responsável do quartinho (consumo do quartinho + pedidos)</option>
       </select>
       <input className="input" type="password" name="senha" placeholder={usuario ? 'Nova senha (opcional)' : 'Senha inicial (mín. 8)'} autoComplete="new-password" />
       {usuario && (

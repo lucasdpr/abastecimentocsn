@@ -10,6 +10,7 @@ const CARGOS = [
   { valor: 'abastecimento', rotulo: 'Abastecimento', descricao: 'Edita ordens, FUP, ativação e ANTECs.' },
   { valor: 'gerencia', rotulo: 'Visualizador', descricao: 'Vê tudo, sem editar.' },
   { valor: 'consulta', rotulo: 'Técnico', descricao: 'Consulta ordens e usa o Assistente IA.' },
+  { valor: 'quartinho', rotulo: 'Responsável do quartinho', descricao: 'Bipa e repõe o quartinho e pede material.' },
 ]
 
 export function FormCadastro() {

@@ -2,14 +2,14 @@ import Link from 'next/link'
 import { ArrowLeft, ImageOff, SkipForward } from 'lucide-react'
 import { Cabecalho, Vazio } from '@/components/ui'
 import { RespostaDaFila } from '@/components/identificacao'
-import { exigirUsuario } from '@/lib/auth'
+import { exigirUsuario, pode } from '@/lib/auth'
 import { proximoDaFila } from '@/lib/identificacao'
 import { numero } from '@/lib/formato'
 
 export const metadata = { title: 'Identificar materiais' }
 
 export default async function PaginaFila({ searchParams }: { searchParams: Promise<{ depois?: string }> }) {
-  const usuario = await exigirUsuario()
+  const usuario = await exigirUsuario(pode.verTudo)
   const { depois } = await searchParams
   const quem = usuario.matricula ? `${usuario.nome} (${usuario.matricula})` : usuario.nome
   const { item, faltam } = await proximoDaFila(quem, Math.max(0, Number(depois) || 0))
