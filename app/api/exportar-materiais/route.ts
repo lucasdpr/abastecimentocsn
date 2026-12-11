@@ -2,6 +2,8 @@ import ExcelJS from 'exceljs'
 import { NextResponse } from 'next/server'
 import { pode, usuarioAtual } from '@/lib/auth'
 import { query } from '@/lib/db'
+import { historicoConsumo, type FiltroHistorico } from '@/lib/consumo'
+import { estoqueDe } from '@/lib/estoques'
 import { AREAS_MATERIAL, garantirMateriais, STATUS_MATERIAL } from '@/lib/materiais'
 
 export const maxDuration = 60
@@ -10,6 +12,24 @@ type Coluna = { titulo: string; campo: string; largura?: number; formato?: strin
 type Aba = { nome: string; colunas: Coluna[]; linhas: Record<string, unknown>[] }
 
 const DATA_HORA = 'dd/mm/yyyy hh:mm'
+// O Excel não guarda fuso: grava a hora do relógio de Brasília (senão sai em UTC, 3 h adiantada).
+const PARTES_BRASILIA = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Sao_Paulo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+})
+function horaBrasilia(v: unknown) {
+  if (v == null || v === '') return v
+  const d = new Date(v as string)
+  if (Number.isNaN(d.getTime())) return v
+  const p = Object.fromEntries(PARTES_BRASILIA.formatToParts(d).map((x) => [x.type, Number(x.value)]))
+  return new Date(Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second))
+}
 const rotuloArea = (a: unknown) => AREAS_MATERIAL[a as keyof typeof AREAS_MATERIAL] ?? a
 const rotuloStatus = (s: unknown) => STATUS_MATERIAL[s as keyof typeof STATUS_MATERIAL] ?? s
 const numeros = (l: Record<string, unknown>, campos: string[]) => {
@@ -76,17 +96,16 @@ async function abasCatalogo(): Promise<Aba[]> {
   ]
 }
 
-async function abasConsumo(): Promise<Aba[]> {
+async function abasConsumo(filtro: FiltroHistorico): Promise<Aba[]> {
   const produtos = await query(
     `select m.nome, m.codigo_barras, m.codigo_sap, m.unidade, m.saldo, m.estoque_minimo, m.estoque_maximo,
             case when m.estoque_minimo is not null and m.saldo <= m.estoque_minimo then 'Comprar' else '' end as situacao
-       from materiais m where m.area = 'quartinho' and m.ativo order by m.nome nulls last, m.id`,
+       from materiais m where m.area = $1 and m.ativo order by m.nome nulls last, m.id`,
+    [filtro.estoque ?? 'quartinho'],
   )
-  const movimentos = await query(
-    `select v.em, m.nome, m.codigo_barras, v.tipo, v.delta, v.saldo, v.por, case when v.desfeito then 'Sim' else '' end as desfeito
-       from material_movimentos v join materiais m on m.id = v.material_id where m.area = 'quartinho' order by v.em desc, v.id desc`,
-  )
-  const TIPOS: Record<string, string> = { baixa: 'Baixa', reposicao: 'Reposição', ajuste: 'Correção' }
+  // Mesmos filtros da tela de histórico (sem limite de linhas).
+  const { linhas: movimentos } = await historicoConsumo(filtro, 0)
+  const TIPOS: Record<string, string> = { baixa: 'Retirada', reposicao: 'Reposição', ajuste: 'Correção' }
   return [
     {
       nome: 'Produtos',
@@ -107,37 +126,52 @@ async function abasConsumo(): Promise<Aba[]> {
       colunas: [
         { titulo: 'Quando', campo: 'em', largura: 16, formato: DATA_HORA },
         { titulo: 'Produto', campo: 'nome', largura: 36 },
-        { titulo: 'Código de barras', campo: 'codigo_barras', largura: 16 },
+        { titulo: 'Código SAP', campo: 'codigo_sap', largura: 12 },
         { titulo: 'Tipo', campo: 'tipo', largura: 11 },
         { titulo: 'Quantidade', campo: 'delta', largura: 11 },
+        { titulo: 'Unidade', campo: 'unidade', largura: 9 },
         { titulo: 'Ficou', campo: 'saldo', largura: 10 },
-        { titulo: 'Quem', campo: 'por', largura: 30 },
+        { titulo: 'Matrícula', campo: 'matricula', largura: 12 },
+        { titulo: 'Quem retirou / trouxe', campo: 'pessoa', largura: 28 },
+        { titulo: 'Gerência', campo: 'gerencia', largura: 11 },
+        { titulo: 'Registrado por', campo: 'por', largura: 30 },
         { titulo: 'Desfeito', campo: 'desfeito', largura: 9 },
       ],
-      linhas: movimentos.map((l) => numeros({ ...l, tipo: TIPOS[String(l.tipo)] ?? l.tipo }, ['delta', 'saldo'])),
+      linhas: movimentos.map((l) => numeros({ ...l, tipo: TIPOS[String(l.tipo)] ?? l.tipo, desfeito: l.desfeito ? 'Sim' : '' }, ['delta', 'saldo'])),
     },
   ]
 }
 
-/** Planilha do catálogo de materiais (?tipo=catalogo) ou do consumo do quartinho (?tipo=consumo). */
+/** Planilha do catálogo de materiais (?tipo=catalogo) ou do consumo (?tipo=consumo&estoque=quartinho|jato). */
 export async function GET(request: Request) {
   const usuario = await usuarioAtual()
   if (!usuario || !pode.verGestao(usuario)) return NextResponse.json({ erro: 'Não autorizado.' }, { status: 401 })
-  const tipo = new URL(request.url).searchParams.get('tipo') === 'consumo' ? 'consumo' : 'catalogo'
+  const sp = new URL(request.url).searchParams
+  const tipo = sp.get('tipo') === 'consumo' ? 'consumo' : 'catalogo'
+  const filtro: FiltroHistorico = {
+    estoque: estoqueDe(sp.get('estoque')),
+    de: sp.get('de') ?? undefined,
+    ate: sp.get('ate') ?? undefined,
+    busca: sp.get('busca') ?? undefined,
+    pessoa: sp.get('pessoa') ?? undefined,
+    gerencia: sp.get('gerencia') ?? undefined,
+    tipo: sp.get('mov') ?? undefined,
+  }
   await garantirMateriais()
-  const abas = tipo === 'consumo' ? await abasConsumo() : await abasCatalogo()
+  const abas = tipo === 'consumo' ? await abasConsumo(filtro) : await abasCatalogo()
 
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Central de Abastecimento'
   for (const aba of abas) {
     const ws = wb.addWorksheet(aba.nome, { views: [{ state: 'frozen', ySplit: 1 }] })
     ws.columns = aba.colunas.map((c) => ({ header: c.titulo, key: c.campo, width: c.largura ?? 14, style: c.formato ? { numFmt: c.formato } : undefined }))
-    for (const l of aba.linhas) ws.addRow(l)
+    const datas = aba.colunas.filter((c) => c.formato === DATA_HORA).map((c) => c.campo)
+    for (const l of aba.linhas) ws.addRow(datas.length ? { ...l, ...Object.fromEntries(datas.map((c) => [c, horaBrasilia(l[c])])) } : l)
     ws.getRow(1).font = { bold: true }
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: aba.colunas.length } }
   }
   const buffer = await wb.xlsx.writeBuffer()
-  const nome = `${tipo === 'consumo' ? 'consumo-quartinho' : 'catalogo-materiais'}-${new Date().toISOString().slice(0, 10)}`
+  const nome = `${tipo === 'consumo' ? `consumo-${filtro.estoque}` : 'catalogo-materiais'}-${new Date().toISOString().slice(0, 10)}`
   return new NextResponse(new Uint8Array(buffer as ArrayBuffer), {
     headers: {
       'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

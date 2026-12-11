@@ -20,7 +20,7 @@ export async function listarLevantamento(todos: boolean) {
   return query<MaterialLevantamento>(
     `select id, nome, onde_usa, area, status, unidade, quantidade_contada, codigo_sap, localizacao
        from materiais
-      where ativo and area <> 'quartinho' ${todos ? '' : 'and (codigo_sap is null or localizacao is null)'}
+      where ativo and area not in ('quartinho', 'jato') ${todos ? '' : 'and (codigo_sap is null or localizacao is null)'}
       order by area, nome nulls last, id`,
   )
 }

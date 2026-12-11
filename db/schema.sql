@@ -366,7 +366,7 @@ create table if not exists materiais (
   nome text,
   unidade text,
   onde_usa text,
-  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho', 'sobressalentes')),
+  area text not null default 'inventario' check (area in ('oficina', 'inventario', 'quartinho', 'sobressalentes', 'jato')),
   status text not null default 'pendente' check (status in ('pendente', 'respondido', 'confirmado')),
   nao_sei boolean not null default false,
   quantidade_contada numeric,
@@ -434,9 +434,16 @@ create table if not exists material_movimentos (
   tipo text not null check (tipo in ('baixa', 'reposicao', 'ajuste')),
   por text not null,
   em timestamptz not null default now(),
-  desfeito boolean not null default false
+  desfeito boolean not null default false,
+  -- Quem pegou ou trouxe o material no balcão (pode não ser quem está logado registrando).
+  matricula text,
+  pessoa text,
+  gerencia text,
+  -- Itens bipados juntos numa mesma retirada/reposição.
+  lote text
 );
 create index if not exists material_movimentos_material_idx on material_movimentos (material_id, em desc);
+create index if not exists material_movimentos_em_idx on material_movimentos (em desc);
 -- Foto mais recente do estoque no SAP (relatório importado no app), por código de material.
 create table if not exists sap_estoque (
   codigo text primary key,

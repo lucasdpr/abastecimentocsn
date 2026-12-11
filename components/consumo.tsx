@@ -1,10 +1,10 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState, useEffect, useRef, useState, useTransition } from 'react'
-import { Camera, ImageOff, Link2, Minus, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, Tag, X } from 'lucide-react'
-import { biparProduto, desfazerBipe, salvarProdutoConsumo, vincularCodigoProduto } from '@/app/(app)/consumo/acoes'
-import type { ResultadoBipe } from '@/lib/consumo'
+import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { Camera, History, ImageOff, Link2, Minus, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, Tag, Trash2, UserRound, X } from 'lucide-react'
+import { confirmarLote, desfazerRetirada, pessoaDaMatricula, salvarProdutoConsumo, vincularCodigoProduto } from '@/app/(app)/consumo/acoes'
+import { comEstoque, ESTOQUES, type Estoque } from '@/lib/estoques'
 import { cn } from '@/lib/utils'
 
 type Produto = {
@@ -26,8 +26,13 @@ type Movimento = {
   por: string
   em: string
   desfeito: boolean
+  matricula: string | null
+  pessoa: string | null
+  gerencia: string | null
 }
-type Ultimo = (ResultadoBipe & { desfeito?: boolean }) | { erro: string } | { aviso: string }
+type Item = { id: number; quantidade: number }
+type Pessoa = { matricula: string; nome: string; gerencia: string }
+type Mensagem = { tipo: 'erro' | 'aviso' } | { tipo: 'ok'; lote: string; resumo: string; desfeito?: boolean }
 
 const num = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
 const quando = new Intl.DateTimeFormat('pt-BR', {
@@ -37,7 +42,11 @@ const quando = new Intl.DateTimeFormat('pt-BR', {
   minute: '2-digit',
   timeZone: 'America/Sao_Paulo',
 })
+const diaHora = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' })
 const baixo = (p: { saldo: number; estoque_minimo: number | null }) => p.estoque_minimo != null && p.saldo <= p.estoque_minimo
+// Mesmo critério do servidor: código de barras exato ou código SAP sem zeros à esquerda.
+const normalizarSap = (c: string) => (/^\d+$/.test(c) ? c.replace(/^0+(?=\d)/, '') : c)
+const PESSOA_VAZIA: Pessoa = { matricula: '', nome: '', gerencia: '' }
 
 function bipeSom(ok: boolean) {
   try {
@@ -55,47 +64,108 @@ function bipeSom(ok: boolean) {
   }
 }
 
-export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Produto[]; movimentos: Movimento[]; podeEditar: boolean; eu: string }) {
+function Foto({ p }: { p: Produto }) {
+  return (
+    <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface-3">
+      {p.foto_id ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={`/api/materiais/foto/${p.foto_id}`} alt="" className="size-full object-cover" />
+      ) : (
+        <ImageOff className="size-4 text-muted" aria-hidden />
+      )}
+    </span>
+  )
+}
+
+export function Consumo({
+  estoque,
+  produtos,
+  movimentos,
+  podeEditar,
+  meusDados,
+  gerencias,
+}: {
+  estoque: Estoque
+  produtos: Produto[]
+  movimentos: Movimento[]
+  podeEditar: boolean
+  meusDados: { nome: string; matricula: string | null }
+  gerencias: string[]
+}) {
   const [repor, setRepor] = useState(false)
-  const [qtd, setQtd] = useState(1)
-  const [ultimo, setUltimo] = useState<Ultimo | null>(null)
+  const [lista, setLista] = useState<Item[]>([])
+  const [pessoa, setPessoa] = useState<Pessoa>(PESSOA_VAZIA)
+  const [msg, setMsg] = useState<(Mensagem & { texto: string }) | null>(null)
   const [editando, setEditando] = useState<Partial<Produto> | null>(null)
-  const [verHistorico, setVerHistorico] = useState(false)
   const [ocupado, iniciar] = useTransition()
   const entrada = useRef<HTMLInputElement>(null)
   const [camera, setCamera] = useState(false)
   const [temCamera, setTemCamera] = useState(false)
   // Sem BarcodeDetector nativo (iPhone, PC), o leitor usa o ZXing em WebAssembly: basta ter câmera.
   useEffect(() => setTemCamera(!!navigator.mediaDevices?.getUserMedia), [])
+  useEffect(() => entrada.current?.focus(), [])
 
-  // O leitor "digita" no campo que estiver com foco: mantém o foco no campo de bipe.
-  useEffect(() => {
-    if (!editando) entrada.current?.focus()
-  }, [editando, ultimo])
+  const porId = useMemo(() => new Map(produtos.map((p) => [p.id, p])), [produtos])
+  const linhas = lista.map((i) => ({ ...i, p: porId.get(i.id) })).filter((l): l is Item & { p: Produto } => !!l.p)
+  const faltando = repor ? [] : linhas.filter((l) => l.quantidade > l.p.saldo)
+  const pessoaOk = !!(pessoa.matricula.trim() && pessoa.nome.trim() && pessoa.gerencia.trim())
+  const focarBipe = () => setTimeout(() => entrada.current?.focus(), 0)
 
   function bipar(codigo: string) {
+    const c = codigo.trim()
+    if (!c) return
+    const p = produtos.find((x) => x.codigo_barras === c) ?? produtos.find((x) => x.codigo_sap === normalizarSap(c))
+    if (!p) {
+      bipeSom(false)
+      if (podeEditar) {
+        setMsg({ tipo: 'erro', texto: `O código ${c} não está cadastrado.` })
+        setEditando({ codigo_barras: c, unidade: 'un', saldo: 0 })
+      } else setMsg({ tipo: 'erro', texto: `O código ${c} não está cadastrado. Peça para o abastecimento cadastrar.` })
+      return
+    }
+    bipeSom(true)
+    setMsg(null)
+    // Bipar de novo o mesmo produto soma 1.
+    setLista((l) =>
+      l.some((i) => i.id === p.id) ? l.map((i) => (i.id === p.id ? { ...i, quantidade: i.quantidade + 1 } : i)) : [...l, { id: p.id, quantidade: 1 }],
+    )
+  }
+
+  const mudarQtd = (id: number, q: number) => setLista((l) => l.map((i) => (i.id === id ? { ...i, quantidade: Math.max(1, Math.round(q) || 1) } : i)))
+
+  async function completarPessoa(matricula: string) {
+    if (!matricula.trim()) return
+    const achou = await pessoaDaMatricula(matricula)
+    if (achou) setPessoa((p) => ({ ...p, nome: p.nome || achou.nome || '', gerencia: p.gerencia || achou.gerencia || '' }))
+  }
+
+  function confirmar() {
     iniciar(async () => {
-      const r = await biparProduto(codigo, qtd, repor)
-      bipeSom(r.ok)
-      if (r.ok) {
-        setUltimo(r.bipe)
-        setQtd(1)
-      } else if (r.naoCadastrado && podeEditar) {
-        setUltimo({ erro: r.erro })
-        setEditando({ codigo_barras: codigo, unidade: 'un', saldo: 0 })
-      } else {
-        setUltimo({
-          erro: r.naoCadastrado ? `${r.erro} Peça para o abastecimento cadastrar.` : r.erro,
-        })
+      const r = await confirmarLote(lista, repor, pessoa)
+      if (!r.ok) {
+        bipeSom(false)
+        setMsg({ tipo: 'erro', texto: r.erro })
+        return
       }
+      const quem = `${pessoa.nome.trim()} (${pessoa.matricula.trim().toUpperCase()} · ${pessoa.gerencia.trim().toUpperCase()})`
+      const itens = r.itens.map((m) => `${num(Math.abs(m.delta))} ${m.nome ?? ''}`).join(', ')
+      setMsg({
+        tipo: 'ok',
+        lote: r.lote,
+        resumo: itens,
+        texto: `${repor ? 'Reposição' : 'Retirada'} registrada em ${diaHora.format(new Date(r.itens[0]?.em ?? Date.now()))} para ${quem}.`,
+      })
+      setLista([])
+      setPessoa(PESSOA_VAZIA)
+      focarBipe()
     })
   }
 
-  function desfazer(id: number) {
+  function desfazer(lote: string) {
     iniciar(async () => {
-      const r = await desfazerBipe(id)
-      if (!r.ok) setUltimo({ erro: r.erro ?? 'Falha ao desfazer.' })
-      else setUltimo((u) => (u && 'mov_id' in u && u.mov_id === id ? { ...u, desfeito: true, saldo: u.saldo - u.delta } : u))
+      const r = await desfazerRetirada(lote)
+      if (!r.ok) setMsg({ tipo: 'erro', texto: r.erro ?? 'Falha ao desfazer.' })
+      else setMsg((m) => (m && m.tipo === 'ok' && m.lote === lote ? { ...m, desfeito: true } : m))
     })
   }
 
@@ -103,9 +173,9 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
 
   return (
     <div className="space-y-4">
-      <div className={cn('card border-2 p-4', repor ? 'border-good' : 'border-accent')}>
+      <div className={cn('card space-y-4 border-2 p-4', repor ? 'border-good' : 'border-accent')}>
         {podeEditar && (
-          <div role="group" aria-label="O que a bipada faz" className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-surface-3 p-1">
+          <div role="group" aria-label="Retirada ou reposição" className="grid grid-cols-2 gap-1 rounded-xl bg-surface-3 p-1">
             {[
               { valor: false, rotulo: 'Tirar', Icone: Minus, ativo: 'bg-accent text-white' },
               { valor: true, rotulo: 'Repor', Icone: Plus, ativo: 'bg-good text-white' },
@@ -116,7 +186,8 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
                 aria-pressed={repor === valor}
                 onClick={() => {
                   setRepor(valor)
-                  setUltimo(null)
+                  setMsg(null)
+                  focarBipe()
                 }}
                 className={cn(
                   'inline-flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold tracking-wide uppercase transition-colors',
@@ -128,95 +199,223 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
             ))}
           </div>
         )}
-        <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">
-          {repor ? <Plus className="size-4" aria-hidden /> : <ScanBarcode className="size-4" aria-hidden />}
-          {repor ? 'Repondo: cada bipada SOMA no estoque' : 'Bipe o produto para TIRAR do estoque'}
-        </p>
-        <form
-          className="flex flex-wrap gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            const campo = entrada.current
-            const codigo = campo?.value.trim() ?? ''
-            if (campo) campo.value = ''
-            if (codigo && !ocupado) bipar(codigo)
-          }}
-        >
-          <input
-            ref={entrada}
-            className="input min-w-48 flex-1 text-lg"
-            placeholder="Bipe aqui"
-            autoComplete="off"
-            inputMode="numeric"
-            aria-label="Código do produto"
-          />
-          <div className="flex items-center gap-1" title="Quantas de uma vez">
-            <button type="button" className="btn size-10 px-0" onClick={() => setQtd((q) => Math.max(1, q - 1))} aria-label="Uma a menos">
-              <Minus className="size-4" aria-hidden />
-            </button>
-            <input
-              className="input w-16 text-center text-lg font-semibold"
-              type="number"
-              min={1}
-              step={1}
-              value={qtd}
-              onChange={(e) => setQtd(Math.max(1, Number(e.target.value) || 1))}
-              aria-label="Quantidade de uma vez"
-            />
-            <button type="button" className="btn size-10 px-0" onClick={() => setQtd((q) => q + 1)} aria-label="Uma a mais">
-              <Plus className="size-4" aria-hidden />
-            </button>
+
+        <div>
+          <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">
+            <span className={cn('grid size-5 place-items-center rounded-full text-xs text-white', repor ? 'bg-good' : 'bg-accent')}>1</span>
+            {repor ? 'Bipe o que está chegando' : 'Bipe o que a pessoa está levando'}
+          </p>
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const campo = entrada.current
+              const codigo = campo?.value ?? ''
+              if (campo) campo.value = ''
+              bipar(codigo)
+            }}
+          >
+            <div className="relative flex-1">
+              <ScanBarcode className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-muted" aria-hidden />
+              <input
+                ref={entrada}
+                className="input h-12 pl-11 text-lg"
+                placeholder="Bipe aqui"
+                autoComplete="off"
+                inputMode="numeric"
+                aria-label="Código do produto"
+              />
+            </div>
+            {temCamera && (
+              <button type="button" className="btn h-12" onClick={() => setCamera(true)} aria-label="Bipar pela câmera">
+                <Camera className="size-5" aria-hidden />
+                <span className="hidden sm:inline">Câmera</span>
+              </button>
+            )}
+          </form>
+          <p className="mt-1.5 text-xs text-muted">Bipar o mesmo produto de novo soma 1. Dá para acertar a quantidade depois, na lista.</p>
+        </div>
+
+        {linhas.length > 0 && (
+          <ul className="divide-y divide-line rounded-xl border border-line">
+            {linhas.map(({ id, quantidade, p }) => {
+              const falta = !repor && quantidade > p.saldo
+              return (
+                <li key={id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                  <Foto p={p} />
+                  <div className="min-w-0 flex-1 basis-40">
+                    <p className="truncate text-sm font-medium text-ink">{p.nome}</p>
+                    <p className={cn('text-xs', falta ? 'font-semibold text-crit-ink' : 'text-muted')}>
+                      {falta ? `O app mostra só ${num(p.saldo)} ${p.unidade ?? ''}` : `Tem ${num(p.saldo)} ${p.unidade ?? ''}`}
+                    </p>
+                  </div>
+                  <div className="ml-auto flex items-center gap-1">
+                    <button type="button" className="btn size-10 px-0" onClick={() => mudarQtd(id, quantidade - 1)} aria-label={`Uma a menos de ${p.nome}`}>
+                      <Minus className="size-4" aria-hidden />
+                    </button>
+                    <input
+                      className={cn('input h-10 w-16 text-center text-lg font-semibold', falta && 'border-crit')}
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={quantidade}
+                      onChange={(e) => mudarQtd(id, Number(e.target.value))}
+                      aria-label={`Quantidade de ${p.nome}`}
+                    />
+                    <button type="button" className="btn size-10 px-0" onClick={() => mudarQtd(id, quantidade + 1)} aria-label={`Uma a mais de ${p.nome}`}>
+                      <Plus className="size-4" aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost size-10 px-0 text-muted"
+                      onClick={() => setLista((l) => l.filter((i) => i.id !== id))}
+                      aria-label={`Tirar ${p.nome} da lista`}
+                    >
+                      <Trash2 className="size-4" aria-hidden />
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        {linhas.length > 0 && (
+          <div>
+            <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink">
+              <span className={cn('grid size-5 place-items-center rounded-full text-xs text-white', repor ? 'bg-good' : 'bg-accent')}>2</span>
+              {repor ? 'Quem está trazendo' : 'Quem está retirando'}
+              {meusDados.matricula && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm ml-auto"
+                  onClick={async () => {
+                    setPessoa((p) => ({ ...p, matricula: meusDados.matricula ?? '', nome: meusDados.nome }))
+                    await completarPessoa(meusDados.matricula ?? '')
+                  }}
+                >
+                  <UserRound className="size-3.5" aria-hidden /> Sou eu
+                </button>
+              )}
+            </p>
+            <div className="grid gap-2 sm:grid-cols-[10rem_1fr_9rem]">
+              <input
+                className="input uppercase"
+                placeholder="Matrícula"
+                aria-label="Matrícula"
+                autoComplete="off"
+                value={pessoa.matricula}
+                onChange={(e) => setPessoa((p) => ({ ...p, matricula: e.target.value }))}
+                onBlur={(e) => completarPessoa(e.target.value)}
+                onKeyDown={(e) => {
+                  // Crachá bipado no leitor também aperta Enter: completa e vai para o nome.
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    completarPessoa(pessoa.matricula)
+                    document.getElementById('cs-pessoa-nome')?.focus()
+                  }
+                }}
+              />
+              <input
+                id="cs-pessoa-nome"
+                className="input"
+                placeholder="Nome"
+                aria-label="Nome"
+                autoComplete="off"
+                value={pessoa.nome}
+                onChange={(e) => setPessoa((p) => ({ ...p, nome: e.target.value }))}
+              />
+              <input
+                className="input uppercase"
+                placeholder="Gerência"
+                aria-label="Gerência"
+                list="cs-gerencias"
+                autoComplete="off"
+                value={pessoa.gerencia}
+                onChange={(e) => setPessoa((p) => ({ ...p, gerencia: e.target.value }))}
+              />
+              <datalist id="cs-gerencias">
+                {[...new Set([...gerencias, 'GMLC', 'GGMA'])].map((g) => (
+                  <option key={g} value={g} />
+                ))}
+              </datalist>
+            </div>
           </div>
-          <button className={cn('btn', repor ? 'border-transparent bg-good text-white hover:bg-good' : 'btn-primary')} disabled={ocupado}>
-            {repor ? `Repor ${qtd}` : `Tirar ${qtd}`}
-          </button>
-        </form>
-        <div className="mt-3 min-h-7 text-sm" aria-live="polite">
-          {ultimo && 'erro' in ultimo && <p className="font-medium text-crit-ink">{ultimo.erro}</p>}
-          {ultimo && 'aviso' in ultimo && <p className="font-medium text-good-ink">{ultimo.aviso}</p>}
-          {ultimo && 'mov_id' in ultimo && (
-            <div className="flex flex-wrap items-center gap-3">
-              <span className={cn('font-bold', ultimo.delta < 0 ? 'text-crit-ink' : 'text-good-ink')}>
-                {ultimo.delta > 0 ? '+' : ''}
-                {num(ultimo.delta)}
-              </span>
-              <b className="text-ink">{ultimo.nome}</b>
-              <span className="text-ink-2">
-                ficou <b>{num(ultimo.saldo)}</b> {ultimo.unidade}
-              </span>
-              {ultimo.minimo != null && ultimo.saldo <= ultimo.minimo && <span className="font-semibold text-crit-ink">acabando</span>}
-              {ultimo.desfeito ? (
-                <span className="text-muted">desfeito</span>
-              ) : (
-                <button type="button" className="btn btn-sm" onClick={() => desfazer(ultimo.mov_id)} disabled={ocupado}>
+        )}
+
+        {linhas.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className={cn('btn h-12 flex-1 text-base', repor ? 'border-transparent bg-good text-white hover:bg-good' : 'btn-primary')}
+              disabled={ocupado || !pessoaOk || faltando.length > 0}
+              onClick={confirmar}
+            >
+              {ocupado ? 'Gravando…' : `Confirmar ${repor ? 'reposição' : 'retirada'} (${linhas.length} ${linhas.length === 1 ? 'item' : 'itens'})`}
+            </button>
+            <button
+              type="button"
+              className="btn h-12"
+              onClick={() => {
+                setLista([])
+                setMsg(null)
+                focarBipe()
+              }}
+              disabled={ocupado}
+            >
+              Limpar
+            </button>
+            {!pessoaOk && <p className="w-full text-xs text-muted">Preencha matrícula, nome e gerência para confirmar.</p>}
+            {faltando.length > 0 && (
+              <p className="w-full text-xs text-crit-ink">Tem item com quantidade maior que o estoque do app. Diminua a quantidade ou peça para repor.</p>
+            )}
+          </div>
+        )}
+
+        <div aria-live="polite" className="text-sm">
+          {msg?.tipo === 'erro' && <p className="font-medium text-crit-ink">{msg.texto}</p>}
+          {msg?.tipo === 'aviso' && <p className="font-medium text-good-ink">{msg.texto}</p>}
+          {msg?.tipo === 'ok' && (
+            <div
+              className={cn(
+                'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl p-3',
+                msg.desfeito ? 'bg-surface-3 text-muted' : 'bg-good-soft text-good-ink',
+              )}
+            >
+              <p className="min-w-0 flex-1">
+                <b>
+                  {msg.desfeito ? 'Desfeito: ' : ''}
+                  {msg.texto}
+                </b>{' '}
+                <span className="text-ink-2">{msg.resumo}</span>
+              </p>
+              {!msg.desfeito && (
+                <button type="button" className="btn btn-sm" onClick={() => desfazer(msg.lote)} disabled={ocupado}>
                   <RotateCcw className="size-3.5" aria-hidden /> Desfazer
                 </button>
               )}
             </div>
           )}
+          {!linhas.length && !msg && <p className="text-muted">Nenhum item bipado ainda.</p>}
         </div>
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {temCamera && (
-          <button type="button" className="btn" onClick={() => setCamera(true)}>
-            <Camera className="size-4" aria-hidden /> Bipar pela câmera
-          </button>
-        )}
+        <Link href={comEstoque('/consumo/historico', estoque)} className="btn">
+          <History className="size-4" aria-hidden /> Histórico
+        </Link>
+        <Link href={comEstoque('/consumo/compras', estoque)} className="btn">
+          <ShoppingCart className="size-4" aria-hidden /> Lista de compras
+        </Link>
         {podeEditar && (
           <>
             <button type="button" className="btn" onClick={() => setEditando({ unidade: 'un', saldo: 0 })}>
               <Plus className="size-4" aria-hidden /> Novo produto
             </button>
+            <Link href={comEstoque('/consumo/etiquetas', estoque)} className="btn">
+              <Tag className="size-4" aria-hidden /> Imprimir etiquetas
+            </Link>
           </>
-        )}
-        <Link href="/consumo/compras" className="btn">
-          <ShoppingCart className="size-4" aria-hidden /> Lista de compras
-        </Link>
-        {podeEditar && (
-          <Link href="/consumo/etiquetas" className="btn">
-            <Tag className="size-4" aria-hidden /> Imprimir etiquetas
-          </Link>
         )}
       </div>
 
@@ -225,6 +424,7 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
           aoLer={(codigo) => {
             setCamera(false)
             bipar(codigo)
+            focarBipe()
           }}
           fechar={() => setCamera(false)}
         />
@@ -234,20 +434,59 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
         <FormProduto
           key={editando.id ?? `novo-${editando.codigo_barras ?? ''}`}
           produto={editando}
+          estoque={estoque}
           semCodigo={produtos.filter((p) => !p.codigo_barras)}
           fechar={() => setEditando(null)}
           vinculado={(nome) => {
             setEditando(null)
-            setUltimo({ aviso: `Código ligado a "${nome ?? 'produto'}". Bipe de novo para ${repor ? 'repor' : 'tirar'}.` })
+            setMsg({ tipo: 'aviso', texto: `Código ligado a "${nome ?? 'produto'}". Bipe de novo para colocar na lista.` })
+            focarBipe()
           }}
         />
       )}
 
+      {movimentos.length > 0 && (
+        <section className="card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-line px-4 py-3 md:px-5">
+            <h2 className="text-[15px] font-semibold text-ink">Últimas movimentações</h2>
+            <Link href={comEstoque('/consumo/historico', estoque)} className="text-xs font-semibold text-accent underline-offset-2 hover:underline">
+              Ver tudo
+            </Link>
+          </div>
+          <ul className="divide-y divide-line">
+            {movimentos.slice(0, 8).map((m) => (
+              <li key={m.id} className={cn('flex flex-wrap items-center gap-x-3 gap-y-0.5 px-4 py-2 text-sm md:px-5', m.desfeito && 'line-through opacity-50')}>
+                <span className="w-24 text-xs text-muted">{quando.format(new Date(m.em))}</span>
+                <b className={cn('w-12', m.delta < 0 ? 'text-crit-ink' : 'text-good-ink')}>
+                  {m.delta > 0 ? '+' : ''}
+                  {num(m.delta)}
+                </b>
+                <span className="min-w-0 flex-1 truncate">
+                  {m.nome}
+                  {m.tipo === 'ajuste' && <span className="text-muted"> (correção)</span>}
+                </span>
+                <span className="text-xs text-ink-2">
+                  {m.pessoa ? (
+                    <>
+                      <b>{m.pessoa}</b> {m.matricula} · {m.gerencia}
+                    </>
+                  ) : (
+                    m.por.replace(/\s*\(.*\)$/, '')
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line px-4 py-3.5 md:px-5">
-          <h2 className="text-[15px] font-semibold text-ink">Produtos ({produtos.length})</h2>
+          <h2 className="text-[15px] font-semibold text-ink">
+            Produtos do {ESTOQUES[estoque].toLowerCase()} ({produtos.length})
+          </h2>
           {acabando > 0 && (
-            <Link href="/consumo/compras" className="text-xs font-semibold text-crit-ink underline">
+            <Link href={comEstoque('/consumo/compras', estoque)} className="text-xs font-semibold text-crit-ink underline">
               {acabando} para comprar
             </Link>
           )}
@@ -262,18 +501,11 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
                   onClick={() => podeEditar && setEditando(p)}
                   disabled={!podeEditar}
                 >
-                  <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface-3">
-                    {p.foto_id ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={`/api/materiais/foto/${p.foto_id}`} alt="" className="size-full object-cover" />
-                    ) : (
-                      <ImageOff className="size-4 text-muted" aria-hidden />
-                    )}
-                  </span>
+                  <Foto p={p} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-ink">{p.nome}</span>
                     <span className="codigo block truncate text-xs text-muted">
-                      {[p.codigo_barras, p.codigo_sap && `SAP ${p.codigo_sap}`].filter(Boolean).join(' · ') || 'sem código'}
+                      {[p.codigo_barras, p.codigo_sap && p.codigo_sap !== p.codigo_barras && `SAP ${p.codigo_sap}`].filter(Boolean).join(' · ') || 'sem código'}
                     </span>
                   </span>
                   <span className="text-right">
@@ -294,49 +526,19 @@ export function Consumo({ produtos, movimentos, podeEditar, eu }: { produtos: Pr
           </p>
         )}
       </section>
-
-      <div>
-        <button type="button" className="btn" onClick={() => setVerHistorico((v) => !v)}>
-          {verHistorico ? 'Esconder histórico' : 'Ver quem tirou o quê'}
-        </button>
-        {verHistorico && (
-          <ul className="card mt-3 divide-y divide-line">
-            {movimentos.length ? (
-              movimentos.map((m) => (
-                <li key={m.id} className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm', m.desfeito && 'line-through opacity-50')}>
-                  <span className="w-24 text-xs text-muted">{quando.format(new Date(m.em))}</span>
-                  <b className={cn('w-14', m.delta < 0 ? 'text-crit-ink' : 'text-good-ink')}>
-                    {m.delta > 0 ? '+' : ''}
-                    {num(m.delta)}
-                  </b>
-                  <span className="min-w-0 flex-1">
-                    {m.nome} · <b>{m.por.replace(/\s*\(.*\)$/, '')}</b>
-                    {m.tipo === 'ajuste' && <span className="text-muted"> (correção)</span>} <small className="text-muted">ficou {num(m.saldo)}</small>
-                  </span>
-                  {!m.desfeito && m.tipo !== 'ajuste' && (podeEditar || m.por === eu) && (
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => desfazer(m.id)} disabled={ocupado}>
-                      Desfazer
-                    </button>
-                  )}
-                </li>
-              ))
-            ) : (
-              <li className="px-4 py-3 text-sm text-muted">Nada ainda.</li>
-            )}
-          </ul>
-        )}
-      </div>
     </div>
   )
 }
 
 function FormProduto({
   produto,
+  estoque,
   semCodigo,
   fechar,
   vinculado,
 }: {
   produto: Partial<Produto>
+  estoque: Estoque
   semCodigo: Produto[]
   fechar: () => void
   vinculado: (nome: string | null | undefined) => void
@@ -354,7 +556,7 @@ function FormProduto({
   return (
     <form action={acao} className="card space-y-3 p-4 md:p-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-[15px] font-semibold text-ink">{novo ? 'Cadastrar produto' : 'Editar produto'}</h2>
+        <h2 className="text-[15px] font-semibold text-ink">{novo ? `Cadastrar produto no ${ESTOQUES[estoque].toLowerCase()}` : 'Editar produto'}</h2>
         <button type="button" className="btn btn-ghost btn-sm" onClick={fechar} aria-label="Fechar">
           <X className="size-4" aria-hidden />
         </button>
@@ -394,6 +596,7 @@ function FormProduto({
         </div>
       )}
       {produto.id && <input type="hidden" name="id" value={produto.id} />}
+      <input type="hidden" name="estoque" value={estoque} />
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="label" htmlFor="cs-codigo">

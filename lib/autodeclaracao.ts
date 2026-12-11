@@ -29,7 +29,7 @@ export type LinhaAutodeclaracao = {
   valor_unitario: string | null
 }
 
-const FILTRO = `m.ativo and m.area <> 'quartinho' and m.quantidade_contada is not null`
+const FILTRO = `m.ativo and m.area not in ('quartinho', 'jato') and m.quantidade_contada is not null`
 
 export async function listarAutodeclaracao({ pendentes }: { pendentes?: boolean } = {}) {
   await garantirMateriais()
