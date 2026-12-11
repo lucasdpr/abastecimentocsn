@@ -78,7 +78,13 @@ export class SaldoInsuficiente extends Error {}
  * Grava de uma vez os itens de uma retirada (baixa) ou reposição, com quem pegou/trouxe.
  * Tudo ou nada: se algum item ficaria negativo, nada é gravado e o erro lista quais.
  */
-export async function registrarLote(itens: Array<{ id: number; quantidade: number }>, repor: boolean, pessoa: Pessoa, por: string) {
+export async function registrarLote(
+  itens: Array<{ id: number; quantidade: number }>,
+  repor: boolean,
+  pessoa: Pessoa,
+  por: string,
+  restrito: Estoque | null = null,
+) {
   await garantirMateriais()
   const matricula = normalizarMatricula(pessoa.matricula)
   const nome = pessoa.nome.trim()
@@ -101,7 +107,7 @@ export async function registrarLote(itens: Array<{ id: number; quantidade: numbe
       const { rows } = await cliente.query<ResultadoMovimento>(
         `with m as (
            update materiais set saldo = saldo + $2, atualizado_em = now()
-            where id = $1 and area in ${AREAS_CONSUMO_SQL} and ativo and saldo + $2 >= 0
+            where id = $1 and area in ${AREAS_CONSUMO_SQL} and ($9::text is null or area = $9) and ativo and saldo + $2 >= 0
             returning id, nome, unidade, saldo, estoque_minimo
          ), v as (
            insert into material_movimentos (material_id, delta, saldo, tipo, por, matricula, pessoa, gerencia, lote)
@@ -110,7 +116,7 @@ export async function registrarLote(itens: Array<{ id: number; quantidade: numbe
          select v.id as mov_id, m.id as material_id, m.nome, m.unidade, v.delta::float8 as delta, m.saldo::float8 as saldo,
                 m.estoque_minimo::float8 as minimo, v.em
            from v join m on m.id = v.material_id`,
-        [id, delta, repor ? 'reposicao' : 'baixa', por, matricula, nome, gerencia, lote],
+        [id, delta, repor ? 'reposicao' : 'baixa', por, matricula, nome, gerencia, lote, restrito],
       )
       if (rows[0]) feitos.push(rows[0])
       else {
@@ -215,18 +221,18 @@ export async function historicoConsumo(f: FiltroHistorico, limite = 100) {
  * Desfaz um movimento (devolve o saldo). Quem fez pode desfazer retirada/reposição; quem edita o estoque desfaz
  * qualquer um, inclusive correção de quantidade.
  */
-export async function desfazerMovimento(id: number, por: string, podeTodos: boolean) {
+export async function desfazerMovimento(id: number, por: string, podeTodos: boolean, restrito: Estoque | null = null) {
   await garantirMateriais()
   const r = await queryOne<{ id: number }>(
     `with v as (
        update material_movimentos set desfeito = true
         where id = $1 and not desfeito and ($3 or (por = $2 and tipo <> 'ajuste'))
-          and exists (select 1 from materiais m where m.id = material_id and m.saldo - delta >= 0)
+          and exists (select 1 from materiais m where m.id = material_id and m.saldo - delta >= 0 and ($4::text is null or m.area = $4))
         returning material_id, delta
      )
      update materiais m set saldo = m.saldo - v.delta, atualizado_em = now() from v
       where m.id = v.material_id returning m.id`,
-    [id, por, podeTodos],
+    [id, por, podeTodos, restrito],
   )
   if (!r) throw new Error('Não deu para desfazer: já foi desfeito, é de outra pessoa ou o saldo ficaria negativo.')
 }
@@ -243,7 +249,7 @@ export type DadosProduto = {
 }
 
 /** Cadastra ou edita um produto do Consumo (quartinho ou jato). Mudança de saldo vira um movimento de ajuste (fica no histórico). */
-export async function salvarProduto(d: DadosProduto, por: string) {
+export async function salvarProduto(d: DadosProduto, por: string, restrito: Estoque | null = null) {
   await garantirMateriais()
   const codigo = d.codigo_barras.trim() || null
   const nome = d.nome.trim()
@@ -260,10 +266,10 @@ export async function salvarProduto(d: DadosProduto, por: string) {
   const sap = normalizarCodigo(d.codigo_sap)
   if (d.id) {
     const r = await queryOne<{ delta: string; saldo: string }>(
-      `with antes as (select saldo from materiais where id = $1 and area in ${AREAS_CONSUMO_SQL})
+      `with antes as (select saldo from materiais where id = $1 and area in ${AREAS_CONSUMO_SQL} and ($8::text is null or area = $8))
        update materiais m set codigo_barras = $2, nome = $3, unidade = $4, saldo = $5, estoque_minimo = $6, codigo_sap = $7, atualizado_em = now()
          from antes where m.id = $1 returning ($5 - antes.saldo) as delta, m.saldo`,
-      [d.id, codigo, nome, d.unidade.trim() || 'un', d.saldo, d.estoque_minimo, sap],
+      [d.id, codigo, nome, d.unidade.trim() || 'un', d.saldo, d.estoque_minimo, sap, restrito],
     )
     if (!r) throw new Error('Produto não encontrado.')
     if (Number(r.delta) !== 0) {
@@ -274,7 +280,7 @@ export async function salvarProduto(d: DadosProduto, por: string) {
   const novo = await queryOne<{ id: number }>(
     `insert into materiais (codigo_barras, nome, unidade, saldo, estoque_minimo, codigo_sap, area, status)
      values ($1, $2, $3, $4, $5, $6, $7, 'confirmado') returning id`,
-    [codigo, nome, d.unidade.trim() || 'un', d.saldo, d.estoque_minimo, sap, d.estoque ?? 'quartinho'],
+    [codigo, nome, d.unidade.trim() || 'un', d.saldo, d.estoque_minimo, sap, restrito ?? d.estoque ?? 'quartinho'],
   )
   if (novo && d.saldo > 0) {
     await query(`insert into material_movimentos (material_id, delta, saldo, tipo, por) values ($1, $2, $2, 'ajuste', $3)`, [novo.id, d.saldo, por])
@@ -283,9 +289,12 @@ export async function salvarProduto(d: DadosProduto, por: string) {
 }
 
 /** Tira o produto da lista (o histórico fica guardado). */
-export async function removerProduto(id: number) {
+export async function removerProduto(id: number, restrito: Estoque | null = null) {
   await garantirMateriais()
-  await query(`update materiais set ativo = false, atualizado_em = now() where id = $1 and area in ${AREAS_CONSUMO_SQL}`, [id])
+  await query(`update materiais set ativo = false, atualizado_em = now() where id = $1 and area in ${AREAS_CONSUMO_SQL} and ($2::text is null or area = $2)`, [
+    id,
+    restrito,
+  ])
 }
 
 export type ItemCompra = {
@@ -314,7 +323,7 @@ export async function listaCompras(estoque: Estoque = 'quartinho') {
 }
 
 /** Liga o código de barras bipado a um produto que foi cadastrado sem código (evita duplicar na primeira bipada). */
-export async function vincularCodigo(id: number, codigo: string) {
+export async function vincularCodigo(id: number, codigo: string, restrito: Estoque | null = null) {
   await garantirMateriais()
   const c = codigo.trim()
   if (!c) throw new Error('Código vazio.')
@@ -322,22 +331,24 @@ export async function vincularCodigo(id: number, codigo: string) {
   if (outro) throw new Error(`Este código já é de "${outro.nome ?? `material ${outro.id}`}".`)
   const r = await queryOne<{ nome: string | null }>(
     `update materiais set codigo_barras = $2, atualizado_em = now()
-      where id = $1 and area in ${AREAS_CONSUMO_SQL} and ativo and codigo_barras is null returning nome`,
-    [id, c],
+      where id = $1 and area in ${AREAS_CONSUMO_SQL} and ($3::text is null or area = $3) and ativo and codigo_barras is null returning nome`,
+    [id, c, restrito],
   )
   if (!r) throw new Error('Produto não encontrado ou já tem código.')
   return r.nome
 }
 
 /** Desfaz todos os itens de uma retirada/reposição de uma vez (tudo ou nada). Mesma regra de quem pode desfazer. */
-export async function desfazerLote(lote: string, por: string, podeTodos: boolean) {
+export async function desfazerLote(lote: string, por: string, podeTodos: boolean, restrito: Estoque | null = null) {
   await garantirMateriais()
   const cliente = await pool().connect()
   try {
     await cliente.query('begin')
     const { rows } = await cliente.query<{ id: number }>(
-      `select id from material_movimentos where lote = $1 and not desfeito and tipo <> 'ajuste' and ($3 or por = $2) for update`,
-      [lote, por, podeTodos],
+      `select v.id from material_movimentos v join materiais m on m.id = v.material_id
+        where v.lote = $1 and not v.desfeito and v.tipo <> 'ajuste' and ($3 or v.por = $2) and ($4::text is null or m.area = $4)
+        for update of v`,
+      [lote, por, podeTodos, restrito],
     )
     if (!rows.length) throw new Error('Nada para desfazer: já foi desfeito ou é de outra pessoa.')
     const { rowCount } = await cliente.query(

@@ -5,32 +5,42 @@ import { cache } from 'react'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { query, queryOne } from './db'
+import type { Estoque } from '@/lib/estoques'
 
 const scryptAsync = promisify(scrypt) as (password: string, salt: string, keylen: number) => Promise<Buffer>
 const COOKIE = 'abast_sessao'
 const SESSION_DAYS = 14
 
-export type Perfil = 'admin' | 'abastecimento' | 'gerencia' | 'consulta'
+export type Perfil = 'admin' | 'abastecimento' | 'gerencia' | 'consulta' | 'quartinho'
 export type Usuario = { id: number; email: string; matricula: string | null; nome: string; perfil: Perfil }
 
 // Nomes exibidos na interface. O valor salvo no banco (chave) não muda — só o rótulo.
 // admin: acesso total e só quem administra escolhe outros administradores.
 // abastecimento: edita. gerencia (rótulo "Visualizador"): vê tudo, sem editar.
 // consulta (rótulo "Técnico"): só Ordens e Assistente IA.
+// quartinho (rótulo "Responsável do quartinho"): só o Consumo do quartinho (bipa, repõe, corrige) e os próprios pedidos.
 export const PERFIS: Record<Perfil, string> = {
   admin: 'Administrador',
   abastecimento: 'Abastecimento',
   gerencia: 'Visualizador',
   consulta: 'Técnico',
+  quartinho: 'Responsável do quartinho',
 }
 
 /** Perfis que uma pessoa pode pedir no autocadastro (nunca Administrador, por segurança). */
-export const PERFIS_AUTOCADASTRO: Perfil[] = ['abastecimento', 'gerencia', 'consulta']
+export const PERFIS_AUTOCADASTRO: Perfil[] = ['abastecimento', 'gerencia', 'consulta', 'quartinho']
+
+/** Estoque de consumo a que o usuário fica preso (o responsável do quartinho só vê e mexe no quartinho). */
+export const estoqueFixo = (u: Usuario): Estoque | null => (u.perfil === 'quartinho' ? 'quartinho' : null)
 
 export const pode = {
   editar: (u: Usuario) => u.perfil === 'admin' || u.perfil === 'abastecimento',
-  verGestao: (u: Usuario) => u.perfil !== 'consulta',
+  verGestao: (u: Usuario) => u.perfil === 'admin' || u.perfil === 'abastecimento' || u.perfil === 'gerencia',
   administrar: (u: Usuario) => u.perfil === 'admin',
+  /** Ordens, Materiais e Assistente IA: todos menos o responsável do quartinho. */
+  verTudo: (u: Usuario) => u.perfil !== 'quartinho',
+  /** Repor, corrigir, cadastrar produto e desfazer de qualquer pessoa num estoque de consumo. */
+  gerirConsumo: (u: Usuario, estoque: Estoque) => u.perfil === 'admin' || u.perfil === 'abastecimento' || (u.perfil === 'quartinho' && estoque === 'quartinho'),
 }
 
 function secret() {

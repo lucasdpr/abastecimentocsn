@@ -5,7 +5,7 @@ create table if not exists usuarios (
   id serial primary key,
   email text not null unique,
   nome text not null,
-  perfil text not null check (perfil in ('admin', 'abastecimento', 'gerencia', 'consulta')),
+  perfil text not null check (perfil in ('admin', 'abastecimento', 'gerencia', 'consulta', 'quartinho')),
   senha_hash text not null,
   ativo boolean not null default true,
   -- true = veio do autocadastro e ainda não foi aprovado por um administrador.
@@ -20,6 +20,12 @@ create table if not exists usuarios (
 alter table usuarios add column if not exists pendente_aprovacao boolean not null default false;
 alter table usuarios add column if not exists matricula text;
 alter table usuarios add column if not exists perfil_solicitado text;
+do $$ begin
+  if exists (select 1 from pg_constraint where conname = 'usuarios_perfil_check' and pg_get_constraintdef(oid) not like '%quartinho%') then
+    alter table usuarios drop constraint usuarios_perfil_check;
+    alter table usuarios add constraint usuarios_perfil_check check (perfil in ('admin', 'abastecimento', 'gerencia', 'consulta', 'quartinho'));
+  end if;
+end $$;
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'usuarios_matricula_key') then
     alter table usuarios add constraint usuarios_matricula_key unique (matricula);

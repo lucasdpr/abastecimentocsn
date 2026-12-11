@@ -28,6 +28,8 @@ type Item = { href: string; rotulo: string; icone: LucideIcon; perfis?: string[]
 
 const GESTAO = ['admin', 'abastecimento', 'gerencia']
 const EDICAO = ['admin', 'abastecimento']
+// Todos menos o responsável do quartinho (que só vê Consumo e Pedidos).
+const TODOS = ['admin', 'abastecimento', 'gerencia', 'consulta']
 
 function iniciais(nome: string) {
   const partes = nome.trim().split(/\s+/)
@@ -58,8 +60,8 @@ export function Navegacao({
     {
       titulo: 'Operação',
       itens: [
-        { href: '/ordens', rotulo: 'Ordens', icone: ClipboardList },
-        { href: '/materiais', rotulo: 'Materiais', icone: Package },
+        { href: '/ordens', rotulo: 'Ordens', icone: ClipboardList, perfis: TODOS },
+        { href: '/materiais', rotulo: 'Materiais', icone: Package, perfis: TODOS },
         { href: '/pedidos', rotulo: 'Pedidos', icone: ShoppingBasket },
         { href: '/consumo', rotulo: 'Consumo', icone: ScanBarcode },
         { href: '/alertas', rotulo: 'Cobranças', icone: Bell, perfis: GESTAO, selo: alertas },
@@ -71,7 +73,7 @@ export function Navegacao({
     {
       titulo: 'Ferramentas',
       itens: [
-        { href: '/assistente', rotulo: 'Assistente IA', icone: Bot },
+        { href: '/assistente', rotulo: 'Assistente IA', icone: Bot, perfis: TODOS },
         { href: '/importar', rotulo: 'Importar / Excel', icone: Upload, perfis: EDICAO },
         { href: '/configuracoes', rotulo: 'Configurações', icone: Settings, selo: pendentes },
       ],

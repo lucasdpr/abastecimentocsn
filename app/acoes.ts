@@ -10,6 +10,7 @@ import {
   garantirAdmin,
   hashSenha,
   pode,
+  PERFIS,
   PERFIS_AUTOCADASTRO,
   type Perfil,
 } from '@/lib/auth'
@@ -263,7 +264,7 @@ export async function salvarUsuario(_: Resultado, form: FormData): Promise<Resul
   const perfil = texto(form, 'perfil') as Perfil | null
   const senha = texto(form, 'senha')
   const ativo = form.get('ativo') !== 'nao'
-  if (!email || !nome || !matricula || !perfil || !['admin', 'abastecimento', 'gerencia', 'consulta'].includes(perfil)) {
+  if (!email || !nome || !matricula || !perfil || !(perfil in PERFIS)) {
     return { erro: 'Preencha nome, matrícula, e-mail e perfil.' }
   }
   if (senha && senha.length < 8) return { erro: 'A senha precisa de pelo menos 8 caracteres.' }

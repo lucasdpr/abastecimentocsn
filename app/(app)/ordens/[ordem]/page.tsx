@@ -80,7 +80,7 @@ export async function generateMetadata({ params }: { params: Promise<{ ordem: st
 }
 
 export default async function PaginaOrdem({ params }: { params: Promise<{ ordem: string }> }) {
-  const usuario = await exigirUsuario()
+  const usuario = await exigirUsuario(pode.verTudo)
   const { ordem } = await params
   const [d, cfg, resp] = await Promise.all([detalheOrdem(decodeURIComponent(ordem)), configuracoes(), responsaveisGrupos()])
   if (!d.resumo && !d.sap) notFound()

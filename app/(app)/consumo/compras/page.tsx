@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { AbasEstoque } from '@/components/abas-estoque'
 import { Cabecalho, Vazio } from '@/components/ui'
 import { BotaoImprimir } from '@/components/consumo'
-import { exigirUsuario } from '@/lib/auth'
+import { estoqueFixo, exigirUsuario } from '@/lib/auth'
 import { listaCompras } from '@/lib/consumo'
 import { comEstoque, DESCRICAO_ESTOQUE, estoqueDe } from '@/lib/estoques'
 import { dataHora, numero } from '@/lib/formato'
@@ -11,8 +11,9 @@ import { dataHora, numero } from '@/lib/formato'
 export const metadata = { title: 'Lista de compras' }
 
 export default async function PaginaCompras({ searchParams }: { searchParams: Promise<{ estoque?: string }> }) {
-  await exigirUsuario()
-  const estoque = estoqueDe((await searchParams).estoque)
+  const usuario = await exigirUsuario()
+  const fixo = estoqueFixo(usuario)
+  const estoque = fixo ?? estoqueDe((await searchParams).estoque)
   const itens = await listaCompras(estoque)
 
   return (
@@ -20,7 +21,7 @@ export default async function PaginaCompras({ searchParams }: { searchParams: Pr
       <Link href={comEstoque('/consumo', estoque)} className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink print:hidden">
         <ArrowLeft className="size-4" aria-hidden /> Consumo
       </Link>
-      <AbasEstoque caminho="/consumo/compras" atual={estoque} />
+      {!fixo && <AbasEstoque caminho="/consumo/compras" atual={estoque} />}
       <div className="imprimir">
         <Cabecalho
           sobre={DESCRICAO_ESTOQUE[estoque]}

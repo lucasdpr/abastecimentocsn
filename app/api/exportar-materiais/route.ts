@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs'
 import { NextResponse } from 'next/server'
-import { pode, usuarioAtual } from '@/lib/auth'
+import { estoqueFixo, pode, usuarioAtual } from '@/lib/auth'
 import { query } from '@/lib/db'
 import { historicoConsumo, type FiltroHistorico } from '@/lib/consumo'
 import { estoqueDe } from '@/lib/estoques'
@@ -145,11 +145,13 @@ async function abasConsumo(filtro: FiltroHistorico): Promise<Aba[]> {
 /** Planilha do catálogo de materiais (?tipo=catalogo) ou do consumo (?tipo=consumo&estoque=quartinho|jato). */
 export async function GET(request: Request) {
   const usuario = await usuarioAtual()
-  if (!usuario || !pode.verGestao(usuario)) return NextResponse.json({ erro: 'Não autorizado.' }, { status: 401 })
+  if (!usuario) return NextResponse.json({ erro: 'Não autorizado.' }, { status: 401 })
   const sp = new URL(request.url).searchParams
   const tipo = sp.get('tipo') === 'consumo' ? 'consumo' : 'catalogo'
+  const fixo = estoqueFixo(usuario)
+  if (!pode.verGestao(usuario) && !(fixo && tipo === 'consumo')) return NextResponse.json({ erro: 'Não autorizado.' }, { status: 401 })
   const filtro: FiltroHistorico = {
-    estoque: estoqueDe(sp.get('estoque')),
+    estoque: fixo ?? estoqueDe(sp.get('estoque')),
     de: sp.get('de') ?? undefined,
     ate: sp.get('ate') ?? undefined,
     busca: sp.get('busca') ?? undefined,

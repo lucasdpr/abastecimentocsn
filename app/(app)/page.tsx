@@ -32,6 +32,7 @@ const APROVACAO: Record<string, { cor: string; icone?: typeof Clock }> = {
 
 export default async function PaginaPainel() {
   const usuario = await exigirUsuario()
+  if (!pode.verTudo(usuario)) redirect('/consumo')
   if (!pode.verGestao(usuario)) redirect('/ordens')
   const [d, atualizacao, resp] = await Promise.all([painel(), statusAtualizacao(), responsaveisGrupos()])
   const r = d.resumo
