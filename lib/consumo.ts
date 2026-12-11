@@ -211,13 +211,16 @@ export async function historicoConsumo(f: FiltroHistorico, limite = 100) {
   return { linhas, total: total?.n ?? 0, porPagina: limite, tirado: Number(total?.tirado ?? 0), reposto: Number(total?.reposto ?? 0) }
 }
 
-/** Desfaz um movimento (devolve o saldo). Quem fez pode desfazer; quem edita o estoque desfaz qualquer um. */
+/**
+ * Desfaz um movimento (devolve o saldo). Quem fez pode desfazer retirada/reposição; quem edita o estoque desfaz
+ * qualquer um, inclusive correção de quantidade.
+ */
 export async function desfazerMovimento(id: number, por: string, podeTodos: boolean) {
   await garantirMateriais()
   const r = await queryOne<{ id: number }>(
     `with v as (
        update material_movimentos set desfeito = true
-        where id = $1 and not desfeito and tipo <> 'ajuste' and ($3 or por = $2)
+        where id = $1 and not desfeito and ($3 or (por = $2 and tipo <> 'ajuste'))
           and exists (select 1 from materiais m where m.id = material_id and m.saldo - delta >= 0)
         returning material_id, delta
      )

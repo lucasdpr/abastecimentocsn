@@ -43,6 +43,7 @@ export default async function PaginaConsumo({ searchParams }: { searchParams: Pr
           em: new Date(m.em).toISOString(),
         }))}
         podeEditar={pode.editar(usuario)}
+        eu={usuario.matricula ? `${usuario.nome} (${usuario.matricula})` : usuario.nome}
         meusDados={{ nome: usuario.nome, matricula: usuario.matricula ?? null }}
         gerencias={gerencias}
       />

@@ -5,6 +5,7 @@ import { useActionState, useEffect, useMemo, useRef, useState, useTransition } f
 import { Camera, History, ImageOff, Link2, Minus, Plus, Printer, RotateCcw, ScanBarcode, ShoppingCart, Tag, Trash2, UserRound, X } from 'lucide-react'
 import { confirmarLote, desfazerRetirada, pessoaDaMatricula, salvarProdutoConsumo, vincularCodigoProduto } from '@/app/(app)/consumo/acoes'
 import { comEstoque, ESTOQUES, type Estoque } from '@/lib/estoques'
+import { DesfazerMovimento } from '@/components/consumo-historico'
 import { cn } from '@/lib/utils'
 
 type Produto = {
@@ -82,6 +83,7 @@ export function Consumo({
   produtos,
   movimentos,
   podeEditar,
+  eu,
   meusDados,
   gerencias,
 }: {
@@ -89,6 +91,7 @@ export function Consumo({
   produtos: Produto[]
   movimentos: Movimento[]
   podeEditar: boolean
+  eu: string
   meusDados: { nome: string; matricula: string | null }
   gerencias: string[]
 }) {
@@ -474,6 +477,7 @@ export function Consumo({
                     m.por.replace(/\s*\(.*\)$/, '')
                   )}
                 </span>
+                {!m.desfeito && (podeEditar || (m.por === eu && m.tipo !== 'ajuste')) && <DesfazerMovimento id={m.id} />}
               </li>
             ))}
           </ul>
